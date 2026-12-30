@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Режим малыша</title>
+<title>Распорядок</title>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Режим малыша">
+<meta name="apple-mobile-web-app-title" content="Распорядок">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="theme-color" content="#26335F">
 <link rel="apple-touch-icon" href="icon.png">
@@ -212,6 +212,7 @@ h1 { margin: 0; font-family: var(--f-num); font-weight: 600; font-size: 20px; le
 html { padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px); }
 body { margin: 0; }
 </style>
+<link rel="stylesheet" href="css/routine-design.css">
 </head>
 <body>
 
@@ -220,9 +221,14 @@ body { margin: 0; }
   <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" fill="currentColor"/></symbol>
 </svg>
 
-<div class="wrap">
+<div class="wrap" id="app-shell" data-section="routine">
+  <header class="app-header"><div class="app-switch" role="tablist" aria-label="Разделы приложения">
+      <button type="button" class="app-tab" id="app-tab-routine" role="tab" data-routine-action="section" data-v="routine" aria-selected="true" aria-controls="routineSection">Распорядок</button>
+      <button type="button" class="app-tab" id="app-tab-food" role="tab" data-routine-action="section" data-v="food" aria-selected="false" aria-controls="foodSection">Моя тарелочка</button>
+  </div></header>
+  <div id="routineSection" role="tabpanel" aria-labelledby="app-tab-routine">
   <header class="top">
-    <div class="title-row"><h1>Режим малыша</h1><div class="date-col"><span class="date" id="dateLine"></span><span class="syncchip" id="syncChip" hidden></span></div></div>
+    <div class="title-row"><h1>Распорядок</h1><div class="date-col"><span class="date" id="dateLine"></span><span class="syncchip" id="syncChip" hidden></span></div></div>
     <div class="tabs" role="tablist">
       <button class="tab" role="tab" id="tab-today" data-act="tab" data-v="today" aria-selected="true">Сегодня</button>
       <button class="tab" role="tab" id="tab-set" data-act="tab" data-v="set" aria-selected="false">Режим</button>
@@ -265,6 +271,7 @@ body { margin: 0; }
       </div>
       <div class="sum" id="sum"></div>
     </div>
+    <section class="card meal-schedule-card" id="mealScheduleCard" aria-label="Время питания"><div class="card-h"><h2>Время питания</h2></div><div id="mealScheduleBody"></div></section>
     <section class="card" id="syncCard" aria-label="Общий день на двоих">
       <div class="card-h"><h2>Общий день на двоих</h2></div>
       <div id="syncBody" style="padding-bottom:10px"></div>
@@ -279,6 +286,11 @@ body { margin: 0; }
     <div class="avg" id="arcAvg" hidden></div>
     <div class="axis" id="arcAxis" hidden></div>
     <div class="days" id="arcList"></div>
+  </section>
+  </div>
+  <section id="foodSection" role="tabpanel" aria-labelledby="app-tab-food" class="routine-food-view" hidden>
+    <p class="meal-local-note">Питание хранится только в этом браузере. Общая синхронизация пока относится только к режиму сна.</p>
+    <iframe id="mealsFrame" class="meals-frame" title="Моя тарелочка" loading="lazy"></iframe>
   </section>
 </div>
 
@@ -592,6 +604,7 @@ body { margin: 0; }
       var ts = tsFromHM(startHM, now);
       if (ts == null) {
         el.innerHTML = '<div class="card-h"><h2>План на день</h2></div><div class="empty">Укажите время подъёма, чтобы увидеть план.</div>';
+        if(window.rezhimMealHooks) window.rezhimMealHooks.timeline(el,{events:ev.slice(),rows:[],preview:true,now:now});
         return;
       }
       rows = rowsFor([ts]);
@@ -639,6 +652,7 @@ body { margin: 0; }
     });
     html += '</ul>';
     el.innerHTML = html;
+    if(window.rezhimMealHooks) window.rezhimMealHooks.timeline(el,{events:ev.slice(),rows:rows,preview:preview,now:now});
   }
 
   /* ---------- time editor ---------- */
@@ -856,6 +870,7 @@ body { margin: 0; }
     $('addNap').disabled = N >= 5;
     $('delNap').disabled = N <= 2;
     renderSum();
+    if(window.rezhimMealHooks) window.rezhimMealHooks.settings();
   }
   function renderSum() {
     var a = S.win.reduce(function (p, c) { return p + c; }, 0), n = S.nap.reduce(function (p, c) { return p + c; }, 0);
@@ -1277,6 +1292,8 @@ body { margin: 0; }
     }, 50);
   });
 
+  window.rezhimMealRefresh = function(){ renderTimeline(); };
+  window.rezhimMealToday = function(){ setView('today'); };
   load();
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
   syncInit();
@@ -1289,5 +1306,6 @@ body { margin: 0; }
   setInterval(function () { if (SY.cfg && !document.hidden) { flush(); syncResume(); } }, 20000);
 })();
 </script>
+<script type="module" src="js/routine.mjs"></script>
 </body>
 </html>
