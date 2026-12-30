@@ -213,6 +213,8 @@ html { padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area
 body { margin: 0; }
 </style>
 <link rel="stylesheet" href="css/routine-design.css">
+<link rel="stylesheet" href="css/weekly-analytics.css">
+<link rel="stylesheet" href="js/next-activity.css">
 </head>
 <body>
 
@@ -242,6 +244,7 @@ body { margin: 0; }
       <button class="btn" data-act="tab" data-v="set">Задать режим</button>
     </div>
     <div class="notice" id="flash" role="status" hidden></div>
+    <section id="nextActivityHost" aria-label="Что дальше"></section>
     <div id="hero"></div>
     <div class="actions">
       <button class="act alt" id="act3" data-act="night-quick" hidden>Проснулся и сразу уснул</button>
@@ -272,6 +275,7 @@ body { margin: 0; }
       <div class="sum" id="sum"></div>
     </div>
     <section class="card meal-schedule-card" id="mealScheduleCard" aria-label="Время питания"><div class="card-h"><h2>Время питания</h2></div><div id="mealScheduleBody"></div></section>
+    <section class="card" id="jointJournalNotice" aria-label="Совместный дневник"></section>
     <section class="card" id="syncCard" aria-label="Общий день на двоих">
       <div class="card-h"><h2>Общий день на двоих</h2></div>
       <div id="syncBody" style="padding-bottom:10px"></div>
@@ -283,6 +287,7 @@ body { margin: 0; }
   </section>
   <section id="arcView" class="wrap" style="max-width:none" hidden>
     <p class="set-note">Дни за последние две недели. День попадает сюда, когда утром вы нажимаете «Проснулся — новый день». Нажмите на день, чтобы увидеть подробности.</p>
+    <section id="weeklyAnalytics" aria-label="Аналитика недели"></section>
     <div class="avg" id="arcAvg" hidden></div>
     <div class="axis" id="arcAxis" hidden></div>
     <div class="days" id="arcList"></div>
@@ -898,6 +903,7 @@ body { margin: 0; }
     return Math.max(0, Math.min(100, (h - AX0) / (AX1 - AX0) * 100));
   }
   function renderArchive() {
+    if(window.rezhimMealHooks && window.rezhimMealHooks.analytics) window.rezhimMealHooks.analytics({events:ST.events.slice(),nightWakes:ST.nw.slice(),quickWakes:ST.qw.slice(),archive:AR,nightActive:ST.events.length>=2*S.win.length});
     var list = $('arcList'), avg = $('arcAvg'), axis = $('arcAxis');
     if (!AR.length) {
       avg.hidden = true; axis.hidden = true;

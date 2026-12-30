@@ -27,8 +27,9 @@ test('parent and child message bridge check same origin and exact frame/parent i
 test('V1 relative origin separation preserved; V2 migration requires explicit file and confirmation (mode-specific)',()=>{
  const p=read('js/routine.mjs'),child=read('meals/app.mjs');assert.match(p,/SKEY='rezhim-meal-schedule-v1',MKEY='rezhim-meals-v1'/);
  assert.doesNotMatch(p+child,/getItem\(\s*['"]my-plate-v1/);
- assert.match(child,/if\(json\.format!=='my-plate'\|\|json\.mode!==\(isDemo\?'demo':'personal'\)\)throw Error/);
- assert.match(child,/pendingImport=validate\(json\.data\);confirmation\(/);
- assert.match(child,/action==='confirm-import'\)\{if\(!pendingImport\)return;if\(isDemo\)sample=pendingImport;else personal=pendingImport/);
+ assert.match(child,/pendingImport=prepareRestore\(json,isDemo\?'demo':'personal'\)/);
+ const backup=read('meals/backup.mjs');assert.match(backup,/payload\?\.format==='my-plate'&&payload\.mode===mode/);assert.match(backup,/payload\.mode!==mode/);
+ assert.match(child,/pendingImport=prepareRestore[^\n]*openModal\('Восстановить дневник\?'/);
+ assert.match(child,/action==='confirm-import'\)\{if\(!pendingImport\)return;try\{const changed=restoreLocal\(localStorage,pendingImport[^\n]*if\(isDemo\)sample=pendingImport\.data;else personal=pendingImport\.data/);
  assert.doesNotMatch(child,/localStorage\.clear\(/);
 });

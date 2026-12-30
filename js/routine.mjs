@@ -1,3 +1,6 @@
+import {createActivityController} from './next-activity.mjs';
+import {mountWeeklyAnalytics} from './weekly-analytics.mjs';
+import {familySyncStatus} from './family-sync.mjs';
 import {emptySchedule,validateSchedule,validateTemplate,calculateInstances,combineTimeline,setManualInstance,localDate,wallTime} from './meal-schedule.mjs';
 import {validate as validateMeals,meals} from '../meals/model.mjs';
 const SKEY='rezhim-meal-schedule-v1',MKEY='rezhim-meals-v1';
@@ -7,17 +10,19 @@ const origin=location.origin;
 function readSchedule(){try{const raw=localStorage.getItem(SKEY);return raw?validateSchedule(JSON.parse(raw)):emptySchedule()}catch{storageProblem=true;return emptySchedule()}}
 schedule=readSchedule();
 function persistSchedule(next){const previous=JSON.stringify(schedule);schedule=validateSchedule(next);const serialized=JSON.stringify(schedule);if(serialized===previous&&!storageProblem)return true;try{localStorage.setItem(SKEY,serialized);storageProblem=false;return true}catch{storageProblem=true;return false}}
-function foodEntries(){try{const raw=localStorage.getItem(MKEY);return raw?validateMeals(JSON.parse(raw)).entries:[]}catch{return []}}
+function foodData(){try{const raw=localStorage.getItem(MKEY);return raw?validateMeals(JSON.parse(raw)):{entries:[],foods:[]}}catch{return {entries:[],foods:[]}}}
+function foodEntries(){return foodData().entries}
 const escapeText=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const hm=ts=>Number.isFinite(ts)?new Date(ts).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}):'';
 const whenFor=ts=>Number.isFinite(ts)?{date:localDate(ts),time:hm(ts)}:{date:lastTimeline?.date||localDate(),time:hm(Date.now())};
-function switchSection(section){if(!['routine','food'].includes(section))return;activeSection=section;$('app-shell').dataset.section=section;$('routineSection').hidden=section!=='routine';$('foodSection').hidden=section!=='food';$('app-tab-routine').setAttribute('aria-selected',section==='routine');$('app-tab-food').setAttribute('aria-selected',section==='food');if(section==='food'){const frame=$('mealsFrame');if(!frame.getAttribute('src'))frame.src='meals/index.html';else dispatchOpen()}window.scrollTo(0,0)}
+function switchSection(section){if(!['routine','food'].includes(section))return;activeSection=section;$('app-shell').dataset.section=section;$('routineSection').hidden=section!=='routine';$('foodSection').hidden=section!=='food';$('app-tab-routine').setAttribute('aria-selected',section==='routine');$('app-tab-food').setAttribute('aria-selected',section==='food');if(section==='food'){const frame=$('mealsFrame');if(!frame.getAttribute('src'))frame.src='meals/index.html';else{dispatchOpen();if(frameLoaded&&origin!=='null')frame.contentWindow?.postMessage({channel:'rezhim-meals-v1',type:'visible'},origin)}}window.scrollTo(0,0)}
 function dispatchOpen(){if(frameLoaded&&pendingOpen&&origin!=='null'){const frame=$('mealsFrame');frame.contentWindow?.postMessage({channel:'rezhim-meals-v1',type:'open',...pendingOpen},origin);pendingOpen=null}}
 window.addEventListener('message',e=>{
  if(e.origin!==origin||origin==='null'||e.source!==$('mealsFrame').contentWindow)return;
  const m=e.data;if(!m||m.channel!=='rezhim-meals-v1')return;
  if(m.type==='ready'){frameLoaded=true;dispatchOpen()}
  if(m.type==='changed'){window.rezhimMealRefresh?.()}
+ if(m.type==='backup-restored'){schedule=readSchedule();activity.reload();window.rezhimMealRefresh?.();settings();if(m.sleepChanged===true&&!(JSON.parse(localStorage.getItem('rezhim-malysha-sync-v1')||'{}')?.url))location.reload()}
  if(m.type==='saved'&&typeof m.id==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(m.id)&&['actual','plan'].includes(m.kind)&&foodEntries().some(x=>x.id===m.id&&x.kind===m.kind)){switchSection('routine');window.rezhimMealToday?.();window.rezhimMealRefresh?.()}
 });
 window.addEventListener('storage',e=>{if(e.key===MKEY)window.rezhimMealRefresh?.();if(e.key===SKEY){schedule=readSchedule();window.rezhimMealRefresh?.();settings()}});
@@ -27,6 +32,7 @@ function timeline(el,ctx){
  lastTimeline={date,...ctx};
  try{persistSchedule(calculateInstances({date,events:ctx.events,rows:ctx.rows,state:schedule,now:ctx.now,entries}))}catch{storageProblem=true}
  const mealsRows=combineTimeline({date,instances:schedule.instances,entries});lastTimeline.mealsRows=mealsRows;
+ if($('nextActivityHost'))activity.render({date,events:ctx.events,rows:ctx.rows,mealRows:mealsRows,now:ctx.now},$('nextActivityHost'));
  let list=el.querySelector('ul.rows');if(!list&&mealsRows.length){list=document.createElement('ul');list.className='rows';el.append(list)}
  if(list){
   const old=Array.from(list.children).filter(x=>!x.classList.contains('meal-row'));const merged=old.map((node,i)=>({node,ts:ctx.rows[i]?.start??Infinity,order:0}));
@@ -67,4 +73,7 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-routine-ac
  else if(a==='template-toggle'){persistSchedule({...schedule,templates:schedule.templates.map(t=>t.id===id?{...t,enabled:!t.enabled}:t)});document.activeElement?.blur();settings();window.rezhimMealRefresh?.()}
  else if(a==='template-delete'&&confirm('Удалить шаблон? Прошедшие события и записи сохранятся.')){persistSchedule({...schedule,templates:schedule.templates.filter(t=>t.id!==id)});if(editingTemplate===id)editingTemplate=null;document.activeElement?.blur();settings();window.rezhimMealRefresh?.()}
 });
-window.rezhimMealHooks={timeline,settings};window.rezhimMealRefresh?.();settings();
+const activity=createActivityController({onChange:()=>window.rezhimMealRefresh?.(),onMeal:row=>openMeal(row.id,row.kind==='actual'?'actual':'plan')});
+function analytics(context){const host=$('weeklyAnalytics');if(!host)return;const d=foodData();mountWeeklyAnalytics(host,{...context,entries:d.entries,foods:d.foods})}
+const syncStatus=familySyncStatus();const notice=$('jointJournalNotice');if(notice){const h=document.createElement('h2');h.textContent='Совместный дневник: ожидает безопасной настройки';const p=document.createElement('p');p.className='meal-local-note';p.textContent=syncStatus.reason+' '+syncStatus.detail;notice.append(h,p)}
+window.rezhimMealHooks={timeline,settings,analytics};window.rezhimMealRefresh?.();settings();
