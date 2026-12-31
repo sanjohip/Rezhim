@@ -176,3 +176,5 @@
   #app-shell .family-sync-actions > button { flex-basis:100%; }
   #app-shell .family-sync-card h2 { font-size:20px; }
 }
+
+.meal-family-status{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;margin:0 0 10px;border:1px solid var(--border,#d6dbd3);border-radius:16px;background:var(--card,#fffdf8)}.meal-family-status strong{font-size:14px;line-height:1.35;display:block}.meal-family-status .meal-local-note{margin:4px 0 0;font-size:12px}.meal-family-status .btn{min-height:44px;flex-shrink:0}@media(max-width:450px){.meal-family-status{align-items:flex-start;flex-direction:column;gap:6px}.meal-family-status .btn{width:100%;min-height:44px}}

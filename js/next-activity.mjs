@@ -1,3 +1,4 @@
+import {withEditorWriteLock} from './personal-write-guard.mjs';
 // Local-only arbitrary activities and "What's next"; sleep and food are read-only.
 import {emptySchedule,validateSchedule,validateTemplate,calculateInstances,setManualInstance,wallTime,localDate,instanceId} from './meal-schedule.mjs';
 const KEY='rezhim-custom-activities-v1';
@@ -47,9 +48,9 @@ function b(label,fn,cls='next-btn'){const e=h('button',cls,label);e.type='button
 function anchorLabel(t){return t.anchor==='fixed'?'В '+t.clock:(t.anchor==='morningWake'?'Утренний подъём':'Пробуждение после сна '+t.napIndex)+' + '+Math.floor(t.offsetMinutes/60)+' ч '+t.offsetMinutes%60+' мин'}
 export function createActivityController({onChange=()=>{},onMeal=()=>{},onSleep=null,storage=globalThis.localStorage}={}){
  let state,warning=false,ctx=null,container=null,editId=null,editTime=null,lastSleepAction=0,lastPaintSig='',nextAt=null,stateRevision=0;
- const read=()=>{try{const raw=storage?.getItem(KEY);return raw?validateActivities(JSON.parse(raw)):emptyActivities()}catch{warning=true;return emptyActivities()}};
+ const read=()=>{try{storage?.accept?.(KEY);const raw=storage?.getItem(KEY);return raw?validateActivities(JSON.parse(raw)):emptyActivities()}catch{warning=true;return emptyActivities()}};
  state=read();
- function save(next){state=validateActivities(next);stateRevision++;try{storage?.setItem(KEY,JSON.stringify(state));warning=false}catch{warning=true}}
+ function save(next){state=validateActivities(next);stateRevision++;const serialized=JSON.stringify(state);void withEditorWriteLock(()=>{try{storage?.setItem(KEY,serialized);warning=false}catch{warning=true;paint(true)}}).catch(()=>{warning=true;paint(true)})}
  function update(next){save(ctx?activityDay({...ctx,state:next}):next);paint(true);onChange()}
  function currentRows(){return ctx?activityRows(state,ctx.date):[]}
  function paint(force=false){

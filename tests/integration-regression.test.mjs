@@ -30,6 +30,6 @@ test('V1 relative origin separation preserved; V2 migration requires explicit fi
  assert.match(child,/pendingImport=prepareRestore\(json,isDemo\?'demo':'personal'\)/);
  const backup=read('meals/backup.mjs');assert.match(backup,/payload\?\.format==='my-plate'&&payload\.mode===mode/);assert.match(backup,/payload\.mode!==mode/);
  assert.match(child,/pendingImport=prepareRestore[^\n]*openModal\('Восстановить дневник\?'/);
- assert.match(child,/action==='confirm-import'\)\{if\(!pendingImport\)return;try\{const changed=restoreLocal\(localStorage,pendingImport[^\n]*if\(isDemo\)sample=pendingImport\.data;else personal=pendingImport\.data/);
+ assert.match(child,/action==='confirm-import'\)\{if\(!pendingImport\)return;try\{if\(!isDemo\)storage\.assertCurrent\?\.\(\);const changed=restoreLocal\(storage,pendingImport[^\n]*if\(isDemo\)sample=pendingImport\.data;else personal=pendingImport\.data/);
  assert.doesNotMatch(child,/localStorage\.clear\(/);
 });

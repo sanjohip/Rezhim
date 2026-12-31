@@ -295,7 +295,7 @@ body { margin: 0; }
   </section>
   </div>
   <section id="foodSection" role="tabpanel" aria-labelledby="app-tab-food" class="routine-food-view" hidden>
-    <p class="meal-local-note">Питание хранится только в этом браузере. Общая синхронизация пока относится только к режиму сна.</p>
+    <section class="meal-family-status" aria-label="Хранение дневника питания"><div><strong id="food-family-status" role="status">Хранится на этом устройстве</strong><p id="food-family-detail" class="meal-local-note">Семейная копия создаётся только вручную после подтверждения.</p></div><button type="button" class="btn" data-routine-action="family-settings">Совместный дневник</button></section>
     <iframe id="mealsFrame" class="meals-frame" title="Моя тарелочка" loading="lazy"></iframe>
   </section>
 </div>

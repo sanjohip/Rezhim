@@ -1,31 +1,37 @@
+import {localFamilyStatus,FAMILY_BASE_KEY,FAMILY_PENDING_KEY} from './family-sync-controller.mjs';
+import {personalStorage,FAMILY_EPOCH_KEY,withEditorWriteLock} from './personal-write-guard.mjs';
 import {createActivityController} from './next-activity.mjs';
 import {mountWeeklyAnalytics} from './weekly-analytics.mjs';
-import {mountFamilyAuth} from './family-auth-ui.mjs';
+import {mountFamilySync} from './family-sync-ui.mjs';
 import {emptySchedule,validateSchedule,validateTemplate,calculateInstances,combineTimeline,setManualInstance,localDate,wallTime} from './meal-schedule.mjs';
 import {validate as validateMeals,meals} from '../meals/model.mjs';
+const editorStorage=personalStorage();
 const SKEY='rezhim-meal-schedule-v1',MKEY='rezhim-meals-v1';
 const $=id=>document.getElementById(id);
 let storageProblem=false,schedule,activeSection='routine',frameLoaded=false,pendingOpen=null,lastTimeline=null,editingTemplate=null;
 const origin=location.origin;
-function readSchedule(){try{const raw=localStorage.getItem(SKEY);return raw?validateSchedule(JSON.parse(raw)):emptySchedule()}catch{storageProblem=true;return emptySchedule()}}
+function readSchedule(){try{editorStorage.accept(SKEY);const raw=editorStorage.getItem(SKEY);return raw?validateSchedule(JSON.parse(raw)):emptySchedule()}catch{storageProblem=true;return emptySchedule()}}
 schedule=readSchedule();
-function persistSchedule(next){const previous=JSON.stringify(schedule);schedule=validateSchedule(next);const serialized=JSON.stringify(schedule);if(serialized===previous&&!storageProblem)return true;try{localStorage.setItem(SKEY,serialized);storageProblem=false;return true}catch{storageProblem=true;return false}}
+function persistSchedule(next){const previous=JSON.stringify(schedule);schedule=validateSchedule(next);const serialized=JSON.stringify(schedule);if(serialized===previous&&!storageProblem)return Promise.resolve(true);return withEditorWriteLock(()=>{try{editorStorage.setItem(SKEY,serialized);storageProblem=false;return true}catch{storageProblem=true;return false}}).catch(()=>{storageProblem=true;return false})}
 function foodData(){try{const raw=localStorage.getItem(MKEY);return raw?validateMeals(JSON.parse(raw)):{entries:[],foods:[]}}catch{return {entries:[],foods:[]}}}
 function foodEntries(){return foodData().entries}
 const escapeText=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const hm=ts=>Number.isFinite(ts)?new Date(ts).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}):'';
 const whenFor=ts=>Number.isFinite(ts)?{date:localDate(ts),time:hm(ts)}:{date:lastTimeline?.date||localDate(),time:hm(Date.now())};
-function switchSection(section){if(!['routine','food'].includes(section))return;activeSection=section;$('app-shell').dataset.section=section;$('routineSection').hidden=section!=='routine';$('foodSection').hidden=section!=='food';$('app-tab-routine').setAttribute('aria-selected',section==='routine');$('app-tab-food').setAttribute('aria-selected',section==='food');if(section==='food'){const frame=$('mealsFrame');if(!frame.getAttribute('src'))frame.src='meals/index.html';else{dispatchOpen();if(frameLoaded&&origin!=='null')frame.contentWindow?.postMessage({channel:'rezhim-meals-v1',type:'visible'},origin)}}window.scrollTo(0,0)}
+function showFamilySettings(){switchSection('routine');$('tab-set').click();$('jointJournalNotice').scrollIntoView({block:'start',behavior:'smooth'})}
+function renderFoodFamilyStatus(){const h=$('food-family-status'),p=$('food-family-detail');if(!h||!p)return;const s=localFamilyStatus(localStorage);const time=s.savedAt?new Date(s.savedAt).toLocaleString('ru-RU',{dateStyle:'short',timeStyle:'short'}):'';h.textContent=s.kind==='dirty'?'Есть несинхронизированные изменения':s.kind==='saved'?'Последнее сохранение в семейный дневник: '+time:'Хранится на этом устройстве';p.textContent=s.kind==='dirty'?'Последняя подтверждённая копия: '+time+'. Сравните записи вручную.':s.kind==='saved'?'Подтверждённая копия на этом устройстве. Новые записи отправляются только вручную.':'Семейная копия создаётся только вручную после подтверждения.'}
+function switchSection(section){if(!['routine','food'].includes(section))return;activeSection=section;$('app-shell').dataset.section=section;$('routineSection').hidden=section!=='routine';$('foodSection').hidden=section!=='food';$('app-tab-routine').setAttribute('aria-selected',section==='routine');$('app-tab-food').setAttribute('aria-selected',section==='food');if(section==='food'){renderFoodFamilyStatus();const frame=$('mealsFrame');if(!frame.getAttribute('src'))frame.src='meals/index.html';else{dispatchOpen();if(frameLoaded&&origin!=='null')frame.contentWindow?.postMessage({channel:'rezhim-meals-v1',type:'visible'},origin)}}window.scrollTo(0,0)}
 function dispatchOpen(){if(frameLoaded&&pendingOpen&&origin!=='null'){const frame=$('mealsFrame');frame.contentWindow?.postMessage({channel:'rezhim-meals-v1',type:'open',...pendingOpen},origin);pendingOpen=null}}
 window.addEventListener('message',e=>{
  if(e.origin!==origin||origin==='null'||e.source!==$('mealsFrame').contentWindow)return;
  const m=e.data;if(!m||m.channel!=='rezhim-meals-v1')return;
  if(m.type==='ready'){frameLoaded=true;dispatchOpen()}
- if(m.type==='changed'){window.rezhimMealRefresh?.()}
+ if(m.type==='changed'){window.rezhimMealRefresh?.();renderFoodFamilyStatus()}
+ if(m.type==='family-settings')showFamilySettings();
  if(m.type==='backup-restored'){schedule=readSchedule();activity.reload();window.rezhimMealRefresh?.();settings();if(m.sleepChanged===true&&!(JSON.parse(localStorage.getItem('rezhim-malysha-sync-v1')||'{}')?.url))location.reload()}
  if(m.type==='saved'&&typeof m.id==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(m.id)&&['actual','plan'].includes(m.kind)&&foodEntries().some(x=>x.id===m.id&&x.kind===m.kind)){switchSection('routine');window.rezhimMealToday?.();window.rezhimMealRefresh?.()}
 });
-window.addEventListener('storage',e=>{if(e.key===MKEY)window.rezhimMealRefresh?.();if(e.key===SKEY){schedule=readSchedule();window.rezhimMealRefresh?.();settings()}});
+window.addEventListener('storage',e=>{if(activeSection==='food'&&(e.key===FAMILY_BASE_KEY||e.key===FAMILY_PENDING_KEY||e.key===FAMILY_EPOCH_KEY||e.key?.startsWith('rezhim-')))renderFoodFamilyStatus();if(e.key===FAMILY_EPOCH_KEY){storageProblem=true;const n=$('jointJournalNotice');if(n&&!$('familyEpochWarning')){const p=document.createElement('p');p.id='familyEpochWarning';p.className='meal-storage-warning';p.textContent='Дневник изменён в другом окне. Обновите страницу перед продолжением.';n.after(p)}return}if(e.key===MKEY)window.rezhimMealRefresh?.();if(e.key===SKEY){schedule=readSchedule();window.rezhimMealRefresh?.();settings()}});
 function button(label,act,id='',cls='btn'){const b=document.createElement('button');b.type='button';b.className=cls;b.dataset.routineAction=act;if(id)b.dataset.id=id;b.textContent=label;return b}
 function timeline(el,ctx){
  const basis=ctx.events[0]??ctx.rows[0]?.start??ctx.now,date=localDate(basis),entries=foodEntries();
@@ -57,11 +63,12 @@ function settings(){const el=$('mealScheduleBody');if(!el)return;const t=editing
 }
 function anchorFields(){const f=$('mealTemplateForm');if(!f)return;const a=f.elements.anchor.value;$('mealNapField').hidden=a!=='napWake';$('mealOffsetField').hidden=a==='fixed';$('mealClockField').hidden=a!=='fixed'}
 document.addEventListener('change',e=>{if(e.target.closest('#mealTemplateForm')&&e.target.name==='anchor')anchorFields()});
-document.addEventListener('submit',e=>{if(e.target.id!=='mealTemplateForm')return;e.preventDefault();const f=e.target.elements,meal=f.meal.value,anchor=f.anchor.value,existing=editingTemplate?schedule.templates.find(x=>x.id===editingTemplate):null;
- try{const t=validateTemplate({id:existing?.id||crypto.randomUUID(),meal,label:f.label.value.trim()||meals[meal],anchor,enabled:existing?.enabled??true,...(anchor==='fixed'?{clock:f.clock.value}:{offsetMinutes:Number(f.hours.value)*60+Number(f.minutes.value),...(anchor==='napWake'?{napIndex:Number(f.napIndex.value)}:{})})});const next={...schedule,templates:existing?schedule.templates.map(x=>x.id===t.id?t:x):[...schedule.templates,t]};editingTemplate=null;persistSchedule(next);e.target.querySelector('button').blur();settings();window.rezhimMealRefresh?.();if(storageProblem)$('mealTemplateError').textContent='Не удалось сохранить изменения.'}catch(err){$('mealTemplateError').textContent=err.message}});
-function timeDialog(m){const existing=$('mealTimeDialog');if(existing)existing.remove();const d=document.createElement('dialog');d.id='mealTimeDialog';d.className='meal-time-dialog';const w=whenFor(m.ts);d.innerHTML='<form class="meal-template-form"><h3>Изменить время</h3><label>Дата<input type="date" name="date" value="'+w.date+'" required></label><label>Время<input type="time" name="clock" value="'+w.time+'" required></label><p class="meal-local-note">Время будет зафиксировано вручную.</p><div class="meal-actions"><button type="submit" class="btn">Сохранить</button><button type="button" class="btn" data-routine-action="close-time">Отмена</button></div><p role="status" id="mealTimeError"></p></form>';document.body.append(d);d.showModal();d.querySelector('form').addEventListener('submit',e=>{e.preventDefault();const f=e.target.elements,ts=wallTime(f.date.value,f.clock.value);try{const ok=persistSchedule(setManualInstance(schedule,m.id,ts));d.close();d.remove();window.rezhimMealRefresh?.();if(!ok)alert('Время изменено в памяти, но сохранить не удалось.')}catch(err){$('mealTimeError').textContent=err.message}});d.addEventListener('close',()=>d.remove(),{once:true})}
+document.addEventListener('submit',async e=>{if(e.target.id!=='mealTemplateForm')return;e.preventDefault();const f=e.target.elements,meal=f.meal.value,anchor=f.anchor.value,existing=editingTemplate?schedule.templates.find(x=>x.id===editingTemplate):null;
+ try{const t=validateTemplate({id:existing?.id||crypto.randomUUID(),meal,label:f.label.value.trim()||meals[meal],anchor,enabled:existing?.enabled??true,...(anchor==='fixed'?{clock:f.clock.value}:{offsetMinutes:Number(f.hours.value)*60+Number(f.minutes.value),...(anchor==='napWake'?{napIndex:Number(f.napIndex.value)}:{})})});const next={...schedule,templates:existing?schedule.templates.map(x=>x.id===t.id?t:x):[...schedule.templates,t]};editingTemplate=null;await persistSchedule(next);e.target.querySelector('button').blur();settings();window.rezhimMealRefresh?.();if(storageProblem)$('mealTemplateError').textContent='Не удалось сохранить изменения.'}catch(err){$('mealTemplateError').textContent=err.message}});
+function timeDialog(m){const existing=$('mealTimeDialog');if(existing)existing.remove();const d=document.createElement('dialog');d.id='mealTimeDialog';d.className='meal-time-dialog';const w=whenFor(m.ts);d.innerHTML='<form class="meal-template-form"><h3>Изменить время</h3><label>Дата<input type="date" name="date" value="'+w.date+'" required></label><label>Время<input type="time" name="clock" value="'+w.time+'" required></label><p class="meal-local-note">Время будет зафиксировано вручную.</p><div class="meal-actions"><button type="submit" class="btn">Сохранить</button><button type="button" class="btn" data-routine-action="close-time">Отмена</button></div><p role="status" id="mealTimeError"></p></form>';document.body.append(d);d.showModal();d.querySelector('form').addEventListener('submit',async e=>{e.preventDefault();const f=e.target.elements,ts=wallTime(f.date.value,f.clock.value);try{const ok=await persistSchedule(setManualInstance(schedule,m.id,ts));d.close();d.remove();window.rezhimMealRefresh?.();if(!ok)alert('Время изменено в памяти, но сохранить не удалось.')}catch(err){$('mealTimeError').textContent=err.message}});d.addEventListener('close',()=>d.remove(),{once:true})}
 document.addEventListener('click',e=>{const b=e.target.closest('[data-routine-action]');if(!b)return;const a=b.dataset.routineAction,id=b.dataset.id;
  if(a==='section')switchSection(b.dataset.v);
+ else if(a==='family-settings')showFamilySettings();
  else if(a==='meal-new')openMeal('', 'plan');
  else if(a==='meal-new-fact')openMeal('', 'actual');
  else if(a==='meal-plan')openMeal(id,'plan');
@@ -73,7 +80,7 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-routine-ac
  else if(a==='template-toggle'){persistSchedule({...schedule,templates:schedule.templates.map(t=>t.id===id?{...t,enabled:!t.enabled}:t)});document.activeElement?.blur();settings();window.rezhimMealRefresh?.()}
  else if(a==='template-delete'&&confirm('Удалить шаблон? Прошедшие события и записи сохранятся.')){persistSchedule({...schedule,templates:schedule.templates.filter(t=>t.id!==id)});if(editingTemplate===id)editingTemplate=null;document.activeElement?.blur();settings();window.rezhimMealRefresh?.()}
 });
-const activity=createActivityController({onChange:()=>window.rezhimMealRefresh?.(),onMeal:row=>openMeal(row.id,row.kind==='actual'?'actual':'plan')});
+const activity=createActivityController({storage:editorStorage,onChange:()=>window.rezhimMealRefresh?.(),onMeal:row=>openMeal(row.id,row.kind==='actual'?'actual':'plan')});
 function analytics(context){const host=$('weeklyAnalytics');if(!host)return;const d=foodData();mountWeeklyAnalytics(host,{...context,entries:d.entries,foods:d.foods})}
-const notice=$('jointJournalNotice');if(notice)mountFamilyAuth(notice);
+const notice=$('jointJournalNotice');if(notice)mountFamilySync(notice);
 window.rezhimMealHooks={timeline,settings,analytics};window.rezhimMealRefresh?.();settings();

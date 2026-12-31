@@ -1,3 +1,4 @@
+import {personalStorage,withEditorWriteLock} from '../js/personal-write-guard.mjs';
 import {uid,localDate,isDate,shiftDate,meals as mealNames} from './model.mjs';
 export const OBS_VERSION=1;
 export const OBS_KEYS=Object.freeze({personal:'rezhim-observations-v1',demo:'rezhim-observations-demo-v1'});
@@ -52,15 +53,15 @@ const mealTitle=m=>[m.date,m.time,mealNames[m.meal]||m.meal].filter(Boolean).joi
 function select(options,value){const s=el('select');for(const [v,t] of options)s.append(el('option',{value:v},t));s.value=value;return s}
 function saveFile(filename,body,type){const url=URL.createObjectURL(new Blob([body],{type})),a=el('a',{href:url,download:filename});document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)}
 export function renderObservations(container,{mode='personal',meals=[],foods=[],getSleepRows=()=>null,preselectEntryId='',onBack=()=>{}}={}){
- checkMode(mode);let storage;try{storage=window.localStorage}catch{}const remembered=memory.get(mode),useMem=!!remembered?.error;let loaded=useMem?remembered:loadObservations(storage,mode),data=loaded.data,readProblem=!!loaded.error&&!useMem,notice=loaded.error,editing=null,filters={from:'',to:'',query:'',appetite:'',reactionOnly:false},range={from:shiftDate(localDate(),-6),to:localDate(),includeObservations:true,includeAppetite:true,includeReaction:true,includeNotes:false,includeMeal:false,includeSleep:false,includeActualMeals:false,includeIngredients:false},preview='';
+ checkMode(mode);let storage;try{storage=personalStorage()}catch{}const remembered=memory.get(mode),useMem=!!remembered?.error;let loaded=useMem?remembered:loadObservations(storage,mode),data=loaded.data,readProblem=!!loaded.error&&!useMem,notice=loaded.error,editing=null,filters={from:'',to:'',query:'',appetite:'',reactionOnly:false},range={from:shiftDate(localDate(),-6),to:localDate(),includeObservations:true,includeAppetite:true,includeReaction:true,includeNotes:false,includeMeal:false,includeSleep:false,includeActualMeals:false,includeIngredients:false},preview='';
  const root=el('section',{class:'obs-page','aria-label':'Наблюдения'});container.replaceChildren(root);
  const mealEntries=meals.filter(m=>m.kind==='actual'&&safeId(m.id));let preselection=mealEntries.find(m=>m.id===preselectEntryId);
  const status=el('div',{class:'obs-message',role:'status','aria-live':'polite'});
  function inform(message){status.textContent=message}
- function commit(next,{replace=false}={}){
+ function commit(next,{replace=false}={}){return withEditorWriteLock(()=>{
   if(readProblem&&!replace){inform('Исходное хранилище не прочитано. Восстановите резервную копию, прежде чем сохранять новые записи.');return false}
   const out=persistObservations(storage,mode,next);data=out.data;notice=out.error||'';memory.set(mode,{data,error:notice});if(out.ok)readProblem=false;render();inform(out.ok?'Сохранено.':notice);return out.ok
- }
+ }).catch(e=>{inform(e.message);return false})}
  function form(){
   const item=data.records.find(r=>r.id===editing);const now=new Date(),hm=String(now.getHours()).padStart(2,'0')+':'+String(now.getMinutes()).padStart(2,'0');
   const date=dateInput(item?.date||preselection?.date||localDate()),time=el('input',{type:'time',value:item?.time||preselection?.time||hm,required:true});date.required=true;
