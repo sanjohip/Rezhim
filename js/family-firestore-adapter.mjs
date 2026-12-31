@@ -56,6 +56,8 @@ function makeAdapter({sdk,auth,db,projectId,allowSleep=true,managementEnabled=fa
  async function recheck(expected){const identity=await verifiedIdentity();need(sameIdentity(identity,expected),'account-or-family-changed');return identity}
  const refs=fid=>({state:at('familiesV1',fid,'state','current'),family:at('familiesV1',fid)});
  async function read(identity){const id=await recheck(identity),raw=getData(await sdk.getDocFromServer(refs(id.familyId).state));need(auth.currentUser?.uid===id.uid,'account-changed');const result=raw===null?{revision:0,bundle:null}:await validateEnvelope(raw);need(auth.currentUser?.uid===id.uid,'account-changed');noSleep(result.bundle);return result}
+ // Realtime invalidation only: require a confirmed server snapshot; payload remains private to CAS read().
+ async function watchState(identity,onRevision,onError=()=>{}){need(typeof sdk.onSnapshot==='function','watch-unavailable');const id=await recheck(identity);let live=true;const stop=sdk.onSnapshot(refs(id.familyId).state,{includeMetadataChanges:true},snap=>{if(!live)return;if(auth.currentUser?.uid!==id.uid){onError(fail('account-changed'));return}if(snap.metadata?.fromCache!==false||snap.metadata?.hasPendingWrites!==false)return;const data=getData(snap),rev=data===null?0:data.revision;if(!revOk(rev)||data!==null&&rev===0){onError(fail('invalid-envelope'));return}onRevision(rev)},err=>{if(live)onError(err)});return ()=>{if(live){live=false;stop()}}}
  async function commit({identity,baseRevision,bundle,opId}){
   const id=await recheck(identity);need(revOk(baseRevision)&&baseRevision<Number.MAX_SAFE_INTEGER&&opOk(opId),'invalid-operation');
   noSleep(bundle);const payload=encodeBundle(bundle),fingerprint=await fingerprintPayload(payload),paths=refs(id.familyId),receiptRef=at('familiesV1',id.familyId,'receipts',opId),memberRef=at('familyMemberships',id.uid);
@@ -123,5 +125,5 @@ function makeAdapter({sdk,auth,db,projectId,allowSleep=true,managementEnabled=fa
  const revokeMember=options=>changeMember({...options,remove:true});
  async function signIn(){need(typeof sdk.GoogleAuthProvider==='function'&&typeof sdk.signInWithPopup==='function','sign-in-unavailable');const provider=new sdk.GoogleAuthProvider();await sdk.signInWithPopup(auth,provider);return verifiedIdentity()}
  async function signOut(){need(typeof sdk.signOut==='function','sign-out-unavailable');await sdk.signOut(auth)}
- return Object.freeze({verifiedIdentity,read,commit,signIn,signOut,managementEnabled,managementStatus,attachMember,revokeMember,invitesEnabled,issueInvite,cancelInvite,redeemInvite,ownerDevicesEnabled,issueOwnerDeviceInvite,revokeOwnerDevice})
+ return Object.freeze({verifiedIdentity,read,watchState,commit,signIn,signOut,managementEnabled,managementStatus,attachMember,revokeMember,invitesEnabled,issueInvite,cancelInvite,redeemInvite,ownerDevicesEnabled,issueOwnerDeviceInvite,revokeOwnerDevice})
 }
