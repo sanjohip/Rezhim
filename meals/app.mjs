@@ -14,6 +14,7 @@ const ESC=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const storage=personalStorage();
 const key='rezhim-meals-v1',demoKey='rezhim-meals-demo-v1';
 let isDemo=false,page='today',date=localDate(),month=date.slice(0,7),search='',filter='all',statusFilter='all',historyMeal='all',historyFood='all',draft=null,foodDraft=null,storageError=false;
+try{const k='rezhim-v16-food-return',raw=sessionStorage.getItem(k);if(raw){sessionStorage.removeItem(k);const v=JSON.parse(raw);if(['today','history','products'].includes(v.page)&&isDate(v.date)){page=v.page;date=v.date;month=/^\d{4}-\d{2}$/.test(v.month)?v.month:date.slice(0,7)}}}catch{}
 function load(k,f){try{let raw=storage.getItem(k);return raw?validate(JSON.parse(raw)):f()}catch{storageError=true;return f()}}
 let editorStale=false;
 window.addEventListener('storage',e=>{if(e.key===FAMILY_EPOCH_KEY||e.key===key||e.key==='rezhim-meals-week-v1'||e.key==='rezhim-observations-v1'||e.key==='rezhim-meals-rotation-v1'||e.key==='rezhim-introductions-v1'){editorStale=true;const el=document.querySelector('#stale-editor-notice');if(!el){const box=document.createElement('div');box.id='stale-editor-notice';box.className='banner';box.setAttribute('role','alert');box.textContent='Дневник изменён в другом окне. Перед продолжением обновите страницу. Несохранённые записи можно экспортировать.';main.prepend(box)}}});
@@ -90,6 +91,7 @@ window.addEventListener('message',e=>{
 });
 // Readiness only; the same-origin parent asks synchronously before any auto reload.
 window.rezhimFoodAutoReady=()=>!isDemo&&!storageError&&!editorStale&&unsavedModes.size===0&&!dialog.open&&!draft&&['today','history','products'].includes(page)&&!['INPUT','SELECT','TEXTAREA'].includes(document.activeElement?.tagName);
+window.rezhimFoodView=()=>['today','history','products'].includes(page)?{page,date,month}:null;
 bridgeNotify('ready');
 
 let pendingProducts=null,pendingProductFingerprint=null,pendingRecipeSelections=Object.create(null);
