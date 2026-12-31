@@ -3,6 +3,18 @@
 <head>
 <meta charset="utf-8">
 <meta name="referrer" content="no-referrer">
+<script>
+/* Capture only the canonical invitation fragment, scrub it before any external resource, and expose a one-use in-memory handoff. */
+(function(){
+  var hash=location.hash;
+  if(!hash.startsWith('#invite='))return;
+  var raw=hash.slice(8),ok=location.origin==='https://sanjohip.github.io'&&location.pathname==='/Rezhim/'&&!location.search&&/^V12:[A-Za-z0-9_-]{20,100}:[a-f0-9]{32}$/.test(raw);
+  try{history.replaceState(null,'',location.pathname+location.search)}catch(e){try{location.replace(location.pathname+location.search)}catch(_){}return;}
+  var captured=ok?{kind:'valid',code:raw}:{kind:'invalid',code:null};
+  hash=raw=null;
+  Object.defineProperty(window,'rezhimTakeInvitation',{configurable:true,value:function(){var result=captured;captured=null;delete window.rezhimTakeInvitation;return result;}});
+})();
+</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Распорядок</title>
 <meta name="apple-mobile-web-app-capable" content="yes">
