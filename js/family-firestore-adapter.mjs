@@ -2,6 +2,7 @@
 // or production connection is performed by this module. Gate stays closed pending
 // authorized project/Auth/Rules verification and emulator/two-account tests.
 import {encodeBundle,decodeBundle,MAX_BUNDLE_BYTES} from './family-bundle.mjs';
+const MANAGEMENT_GATE=true; // V9 release candidate; publish only after matching owner-management Rules are approved and verified.
 const PRODUCTION_GATE=Object.freeze({enabled:true,projectId:'rezhim-fb679',origin:'https://sanjohip.github.io',path:'/Rezhim/'});
 const gateAvailable=()=>PRODUCTION_GATE.enabled===true&&globalThis.location?.origin===PRODUCTION_GATE.origin&&(location.pathname===PRODUCTION_GATE.path||location.pathname===PRODUCTION_GATE.path+'index.html');
 const fail=code=>Object.assign(new Error(code),{code});
@@ -28,14 +29,14 @@ function checkMembership(uid,m,f){
  return {uid,familyId:m.familyId,role:m.role}
 }
 const sameIdentity=(a,b)=>a?.uid===b?.uid&&a?.familyId===b?.familyId&&a?.role===b?.role;
-export function productionFamilyAdapterStatus(){return {enabled:gateAvailable(),mode:'blocked',reason:'Производственный Firebase, вход двух родителей и правила доступа еще не подтверждены.'}}
+export function productionFamilyAdapterStatus(){const enabled=gateAvailable();return {enabled,mode:enabled?'available':'blocked',reason:enabled?'Войдите своей учётной записью, затем проверьте доступ.':'Семейный доступ недоступен на этом адресе или пока не включён.'}}
 export function createProductionFirestoreAdapter(options={}){
  need(gateAvailable()&&PRODUCTION_GATE.projectId,'production-unverified');
- return makeAdapter({...options,projectId:PRODUCTION_GATE.projectId,allowSleep:false});
+ return makeAdapter({...options,projectId:PRODUCTION_GATE.projectId,allowSleep:false,managementEnabled:MANAGEMENT_GATE});
 }
 // Explicit injected test SDK only: never bound to browser UI or actual Firebase project.
 export function createFirestoreAdapterFixture({syntheticOnly=false,...options}={}){need(syntheticOnly===true,'synthetic-only');return makeAdapter(options)}
-function makeAdapter({sdk,auth,db,projectId,allowSleep=true}){
+function makeAdapter({sdk,auth,db,projectId,allowSleep=true,managementEnabled=false}){
  need(sdk&&auth&&db&&typeof projectId==='string'&&projectId.length,'adapter-config');
  for(const k of ['doc','getDocFromServer','runTransaction','getIdTokenResult'])need(typeof sdk[k]==='function','adapter-config');
  const noSleep=b=>{need(allowSleep||b===null||b?.sleep===null,'sleep-separate');return b};
@@ -75,7 +76,17 @@ function makeAdapter({sdk,auth,db,projectId,allowSleep=true}){
   }
   need(auth.currentUser?.uid===id.uid,'account-changed');return result;
  }
+ async function managementStatus(identity){need(managementEnabled,'management-unverified');const id=await recheck(identity);need(id.role==='owner','owner-required');const raw=getData(await sdk.getDocFromServer(refs(id.familyId).family));need(keys(raw,['ownerUid','memberUid','active'])&&raw.ownerUid===id.uid&&raw.active===true&&(raw.memberUid===null||uidOk(raw.memberUid))&&raw.memberUid!==id.uid,'owner-required');need(auth.currentUser?.uid===id.uid,'account-changed');return {memberUid:raw.memberUid}}
+ async function changeMember({identity,targetUid,confirmed=false,remove=false}){need(managementEnabled,'management-unverified');need(confirmed===true&&uidOk(targetUid),'confirmation-required');const id=await recheck(identity);need(id.role==='owner'&&targetUid!==id.uid,'owner-required');const fref=refs(id.familyId).family,ownerRef=at('familyMemberships',id.uid),targetRef=at('familyMemberships',targetUid);
+  await sdk.runTransaction(db,async tx=>{const m=getData(await tx.get(ownerRef)),f=getData(await tx.get(fref));const actual=checkMembership(id.uid,m,f);need(sameIdentity(id,actual)&&actual.role==='owner'&&auth.currentUser?.uid===id.uid,'owner-required');need(remove?f.memberUid===targetUid:f.memberUid===null,remove?'member-changed':'member-slot-occupied');
+   // Intentionally never read the target mapping. Rules enforce prior absent/same-family disabled/enabled state and atomic pair.
+   tx.set(fref,{ownerUid:id.uid,memberUid:remove?null:targetUid,active:true});tx.set(targetRef,{familyId:id.familyId,role:'member',enabled:!remove});
+  });
+  const status=await managementStatus(id);return {...status,operationConfirmed:status.memberUid===(remove?null:targetUid)}
+ }
+ const attachMember=options=>changeMember({...options,remove:false});
+ const revokeMember=options=>changeMember({...options,remove:true});
  async function signIn(){need(typeof sdk.GoogleAuthProvider==='function'&&typeof sdk.signInWithPopup==='function','sign-in-unavailable');const provider=new sdk.GoogleAuthProvider();await sdk.signInWithPopup(auth,provider);return verifiedIdentity()}
  async function signOut(){need(typeof sdk.signOut==='function','sign-out-unavailable');await sdk.signOut(auth)}
- return Object.freeze({verifiedIdentity,read,commit,signIn,signOut})
+ return Object.freeze({verifiedIdentity,read,commit,signIn,signOut,managementEnabled,managementStatus,attachMember,revokeMember})
 }
