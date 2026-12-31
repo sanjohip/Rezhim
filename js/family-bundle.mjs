@@ -1,3 +1,4 @@
+import {validateSharedSleep,mergeSharedSleep} from './family-sleep.mjs';
 import {FAMILY_EPOCH_KEY} from './personal-write-guard.mjs';
 // V7 candidate client contract. Local-only pure validation/merge, no network or credentials.
 import {blank} from '../meals/model.mjs';
@@ -26,7 +27,7 @@ export function canonicalJson(x){
  throw Error('Недопустимый формат семейной записи');
 }
 const equal=(a,b)=>a===undefined||b===undefined?a===b:canonicalJson(a)===canonicalJson(b);
-const checks={meals:validMeals,week:validateWeek,observations:validateObservations,rotation:validateRotation,introductions:validateIntroductions,schedule:validateSchedule,activities:validateActivities,sleep:validateSleep};
+const checks={meals:validMeals,week:validateWeek,observations:validateObservations,rotation:validateRotation,introductions:validateIntroductions,schedule:validateSchedule,activities:validateActivities,sleep:validateSharedSleep};
 const defaults={meals:blank,week:emptyWeek,observations:emptyObservations,rotation:emptyRotation,introductions:emptyIntroductions,schedule:emptySchedule,activities:emptyActivities,sleep:()=>null};
 const fields=Object.keys(PERSONAL_KEYS);
 export function emptyBundle(){return {version:1,...Object.fromEntries(fields.map(k=>[k,defaults[k]()])),sleep:null}}
@@ -44,10 +45,10 @@ export function validateBundle(input,{strict=false}={}){
 export function encodeBundle(bundle){return canonicalJson(validateBundle(bundle,{strict:true}))}
 export function decodeBundle(payload){if(typeof payload!=='string'||new TextEncoder().encode(payload).byteLength>MAX_BUNDLE_BYTES)throw Error('Неверный размер семейного дневника');let parsed;try{parsed=JSON.parse(payload)}catch{throw Error('Неверный JSON семейного дневника')}const b=validateBundle(parsed,{strict:true});if(encodeBundle(b)!==payload)throw Error('Неканонический формат семейного дневника');return b}
 export function legacySleepSyncActive(storage){try{const raw=storage.getItem(LEGACY_SYNC);if(raw===null)return false;const cfg=JSON.parse(raw);return !!(cfg?.url&&cfg?.code)}catch{return true}}
-export function capturePersonalBundle(storage,{includeSleep=false}={}){
- if(includeSleep&&legacySleepSyncActive(storage))throw Error('Сначала отключите прежнюю синхронизацию сна на обоих устройствах после резервного копирования.');
+export function capturePersonalBundle(storage,{includeSleep=false,allowPausedLegacy=false}={}){
+ if(includeSleep&&!allowPausedLegacy&&legacySleepSyncActive(storage))throw Error('Сначала отключите прежнюю синхронизацию сна на обоих устройствах после резервного копирования.');
  const raw={},data={version:1};
- for(const k of fields){if(k==='sleep'&&!includeSleep){data[k]=null;continue}const v=storage.getItem(PERSONAL_KEYS[k]);raw[k]=v;data[k]=v===null?defaults[k]():JSON.parse(v)}
+ for(const k of fields){if(k==='sleep'&&!includeSleep){data[k]=null;continue}const v=storage.getItem(PERSONAL_KEYS[k]);if(k==='sleep'&&v===null&&storage.getItem('rezhim-sleep-recovery-v1')!==null)throw Error('Основная копия сна отсутствует, найдена резервная. Сначала восстановите локальный архив.');raw[k]=v;data[k]=v===null?defaults[k]():JSON.parse(v)}
  return {bundle:validateBundle(data),guard:raw};
 }
 export function bundleSummary(bundle){const b=validateBundle(bundle);return {foods:b.meals.foods.length,introduced:b.meals.foods.filter(f=>f.status==='introduced').length,meals:b.meals.entries.length,observations:b.observations.records.length,introductions:b.introductions.records.length,favorites:b.week.favorites.length,shoppingWeeks:b.week.shopping.length,schedule:b.schedule.templates.length,activities:b.activities.schedule.templates.length,sleepDays:b.sleep?b.sleep.AR.length+(b.sleep.ST.events.length?1:0):0}}
@@ -60,37 +61,39 @@ function chooseRecord(path,local,remote,base,hasBase,choices,conflicts){
 }
 function mergeArray(path,local,remote,base,hasBase,pick,identity){
  if(equal(local,remote))return clone(local);
+ if(hasBase&&equal(local,base))return clone(remote);if(hasBase&&equal(remote,base))return clone(local);
  const l=new Map(local.map(x=>[x[identity],x])),r=new Map(remote.map(x=>[x[identity],x])),b=new Map((base||[]).map(x=>[x[identity],x]));
- const ids=[...new Set([...l.keys(),...r.keys(),...b.keys()])];return ids.map(id=>pick(path+'/'+id,l.get(id),r.get(id),b.get(id),hasBase)).filter(x=>x!==undefined);
+ const ids=[...new Set([...l.keys(),...r.keys(),...b.keys()])].sort((a,b)=>a<b?-1:a>b?1:0);return ids.map(id=>pick(path+'/'+id,l.get(id),r.get(id),b.get(id),hasBase)).filter(x=>x!==undefined);
 }
 export function mergeBundles({local,remote,base=null,choices={}}){
  const l=validateBundle(local),r=validateBundle(remote),b=base===null?null:validateBundle(base),hasBase=!!b,conflicts=[];
  if(!isObject(choices))throw Error('Некорректный выбор конфликта');
  const pick=(path,a,c,old,h=hasBase)=>chooseRecord(path,a,c,old,h,choices,conflicts);
  const arr=(path,a,c,old,id='id')=>mergeArray(path,a,c,old,hasBase,pick,id);
+ const sleepResult=mergeSharedSleep(l.sleep,r.sleep,b?.sleep??null,choices);conflicts.push(...sleepResult.conflicts);
  const candidate={version:1,meals:{version:1,foods:arr('foods',l.meals.foods,r.meals.foods,b?.meals.foods),entries:arr('meals',l.meals.entries,r.meals.entries,b?.meals.entries),templates:Object.fromEntries(Object.keys(l.meals.templates).map(k=>[k,pick('meal-template/'+k,l.meals.templates[k],r.meals.templates[k],b?.meals.templates[k])]))},
  week:{version:1,favorites:arr('favorites',l.week.favorites,r.week.favorites,b?.week.favorites),shopping:arr('shopping',l.week.shopping,r.week.shopping,b?.week.shopping,'week')},
  observations:{version:1,records:arr('observations',l.observations.records,r.observations.records,b?.observations.records)},introductions:{version:1,records:arr('introductions',l.introductions.records,r.introductions.records,b?.introductions.records)},
  schedule:{version:1,templates:arr('schedule-template',l.schedule.templates,r.schedule.templates,b?.schedule.templates),instances:arr('schedule-instance',l.schedule.instances,r.schedule.instances,b?.schedule.instances)},
  // Rotation, custom activities and legacy sleep are coupled state machines: do not split them.
  rotation:pick('rotation',l.rotation,r.rotation,b?.rotation),activities:pick('activities',l.activities,r.activities,b?.activities),
- sleep:pick('sleep',l.sleep,r.sleep,b?.sleep)};
+ sleep:sleepResult.sleep};
  if(conflicts.length)return {status:'conflict',conflicts,bundle:null};
  try{return {status:'ready',conflicts:[],bundle:validateBundle(candidate)}}catch(err){return {status:'invalid-merge',conflicts:[],bundle:null,reason:err.message}}
 }
 // Explicit local apply only after user backup + confirmed preview. Compare exact originally read
 // raw keys, avoid touching demo/legacy sync/reminder, and roll back only our own values.
-export function applyBundleLocal(storage,bundle,{guard,backupConfirmed=false,allowSleep=false}={}){
+export function applyBundleLocal(storage,bundle,{guard,backupConfirmed=false,allowSleep=false,allowPausedLegacy=false}={}){
  if(!backupConfirmed||!isObject(guard))throw Error('Сначала сохраните резервную копию и подтвердите предварительный просмотр.');
- const b=validateBundle(bundle,{strict:true});if(b.sleep!==null&&(!allowSleep||legacySleepSyncActive(storage)))throw Error('Синхронизация сна требует отдельного безопасного отключения прежней записи.');
+ const b=validateBundle(bundle,{strict:true});if(b.sleep!==null&&(!allowSleep||!allowPausedLegacy&&legacySleepSyncActive(storage)))throw Error('Синхронизация сна требует отдельного безопасного отключения прежней записи.');
  const changes=[];
  for(const k of fields){if(k==='sleep'&&b.sleep===null)continue;if(!own(guard,k))throw Error('Нет проверенной локальной версии раздела '+k);const key=PERSONAL_KEYS[k],old=guard[k];if(storage.getItem(key)!==old)throw Error('Локальные записи изменились. Обновите предварительный просмотр.');
- let value=clone(b[k]);if(k==='sleep'&&old!==null){const prior=JSON.parse(old);if(prior?.S?.remind)value.S.remind=prior.S.remind}
+ let value=clone(b[k]);if(k==='sleep'&&old!==null){const prior=JSON.parse(old);if(prior?.S?.remind)value.S.remind=prior.S.remind;const check=mergeSharedSleep({...validateSharedSleep(prior),S:b.sleep.S},b.sleep,null);if(check.conflicts.length||!equal(check.sleep.ST,b.sleep.ST)||!equal(check.sleep.AR,[...b.sleep.AR].sort((a,b)=>b.ev[0]-a.ev[0])))throw Error('Общая копия сна не сохраняет все локальные факты. Перенос остановлен.');const ck='rezhim-sleep-pre-family-v1-'+globalThis.crypto.randomUUID();changes.push({k:'checkpoint',key:ck,old:null,value:old})}
  changes.push({k,key,old,value:JSON.stringify(value)})}
  const oldEpoch=storage.getItem(FAMILY_EPOCH_KEY),newEpoch=globalThis.crypto.randomUUID(),pendingEpoch='pending:'+newEpoch;
  changes.unshift({k:'epoch',key:FAMILY_EPOCH_KEY,old:oldEpoch,value:pendingEpoch});changes.push({k:'epoch',key:FAMILY_EPOCH_KEY,old:pendingEpoch,value:newEpoch});
  const written=[];
- try{for(const c of changes){if(c.k==='sleep'&&legacySleepSyncActive(storage))throw Error('legacy-sleep-active');if(storage.getItem(c.key)!==c.old)throw Error('local-changed');storage.setItem(c.key,c.value);written.push(c)}}
+ try{for(const c of changes){if(c.k==='sleep'&&!allowPausedLegacy&&legacySleepSyncActive(storage))throw Error('legacy-sleep-active');if(storage.getItem(c.key)!==c.old)throw Error('local-changed');storage.setItem(c.key,c.value);written.push(c)}}
  catch(err){let incomplete=false;for(const c of written.reverse()){try{if(storage.getItem(c.key)!==c.value){incomplete=true;continue}if(c.old===null)storage.removeItem(c.key);else storage.setItem(c.key,c.old)}catch{incomplete=true}}
  throw Error(incomplete?'Не удалось полностью отменить перенос. Сохраните резервную копию и не закрывайте страницу.':'Перенос отменён. Исходные данные сохранены.')}
  return {ok:true};

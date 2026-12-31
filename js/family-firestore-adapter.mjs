@@ -35,7 +35,7 @@ const sameIdentity=(a,b)=>a?.uid===b?.uid&&a?.familyId===b?.familyId&&a?.role===
 export function productionFamilyAdapterStatus(){const enabled=gateAvailable();return {enabled,mode:enabled?'available':'blocked',reason:enabled?'Войдите своей учётной записью, затем проверьте доступ.':'Семейный доступ недоступен на этом адресе или пока не включён.'}}
 export function createProductionFirestoreAdapter(options={}){
  need(gateAvailable()&&PRODUCTION_GATE.projectId,'production-unverified');
- return makeAdapter({...options,projectId:PRODUCTION_GATE.projectId,allowSleep:false,managementEnabled:MANAGEMENT_GATE,invitesEnabled:INVITES_GATE});
+ return makeAdapter({...options,projectId:PRODUCTION_GATE.projectId,allowSleep:true,managementEnabled:MANAGEMENT_GATE,invitesEnabled:INVITES_GATE});
 }
 // Explicit injected test SDK only: never bound to browser UI or actual Firebase project.
 export function createFirestoreAdapterFixture({syntheticOnly=false,...options}={}){need(syntheticOnly===true,'synthetic-only');return makeAdapter(options)}

@@ -88,6 +88,8 @@ window.addEventListener('message',e=>{
  }
  page='build';render();window.scrollTo({top:0,behavior:'instant'});
 });
+// Readiness only; the same-origin parent asks synchronously before any auto reload.
+window.rezhimFoodAutoReady=()=>!isDemo&&!storageError&&!editorStale&&unsavedModes.size===0&&!dialog.open&&!draft&&['today','history','products'].includes(page)&&!['INPUT','SELECT','TEXTAREA'].includes(document.activeElement?.tagName);
 bridgeNotify('ready');
 
 let pendingProducts=null,pendingProductFingerprint=null,pendingRecipeSelections=Object.create(null);
