@@ -1,14 +1,14 @@
 import {FAMILY_BASE_KEY,FAMILY_PENDING_KEY} from './family-sync-controller.mjs';
 import {personalStorage,FAMILY_EPOCH_KEY,withEditorWriteLock} from './personal-write-guard.mjs';
-import {createActivityController} from './next-activity.mjs';
+import {createActivityController} from './next-activity.mjs?v=17';
 import {mountWeeklyAnalytics} from './weekly-analytics.mjs';
-import {mountFamilySync} from './family-sync-ui.mjs';
+import {mountFamilySync} from './family-sync-ui.mjs?v=17';
 import {emptySchedule,validateSchedule,validateTemplate,calculateInstances,combineTimeline,setManualInstance,localDate,wallTime} from './meal-schedule.mjs';
 import {validate as validateMeals,meals} from '../meals/model.mjs';
 const editorStorage=personalStorage();
 const SKEY='rezhim-meal-schedule-v1',MKEY='rezhim-meals-v1';
 const $=id=>document.getElementById(id);
-let storageProblem=false,schedule,activeSection='routine',frameLoaded=false,pendingOpen=null,lastTimeline=null,editingTemplate=null;
+let storageProblem=false,schedule,activeSection='routine',frameLoaded=false,pendingOpen=null,lastTimeline=null,editingTemplate=null,foodAdmin=false;
 const origin=location.origin;
 function readSchedule(){try{editorStorage.accept(SKEY);const raw=editorStorage.getItem(SKEY);return raw?validateSchedule(JSON.parse(raw)):emptySchedule()}catch{storageProblem=true;return emptySchedule()}}
 schedule=readSchedule();
@@ -18,20 +18,26 @@ function foodEntries(){return foodData().entries}
 const escapeText=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const hm=ts=>Number.isFinite(ts)?new Date(ts).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}):'';
 const whenFor=ts=>Number.isFinite(ts)?{date:localDate(ts),time:hm(ts)}:{date:lastTimeline?.date||localDate(),time:hm(Date.now())};
-function showFamilySettings(){switchSection('routine');$('tab-set').click();$('jointJournalNotice').scrollIntoView({block:'start',behavior:'smooth'})}
+function showFamilySettings(){switchSection('settings');$('familyQuickStatus').scrollIntoView({block:'start',behavior:'smooth'})}
 let familyUi=null;
 function renderFoodFamilyStatus(){familyUi?.renderStatus?.()}
-function switchSection(section){if(!['routine','food'].includes(section))return;activeSection=section;$('app-shell').dataset.section=section;$('routineSection').hidden=section!=='routine';$('foodSection').hidden=section!=='food';$('app-tab-routine').setAttribute('aria-selected',section==='routine');$('app-tab-food').setAttribute('aria-selected',section==='food');if(section==='food'){renderFoodFamilyStatus();const frame=$('mealsFrame');if(!frame.getAttribute('src'))frame.src='meals/index.html';else{dispatchOpen();if(frameLoaded&&origin!=='null')frame.contentWindow?.postMessage({channel:'rezhim-meals-v1',type:'visible'},origin)}}window.scrollTo(0,0)}
+function sendFoodPage(type){const frame=$('mealsFrame');if(frameLoaded&&origin!=='null')frame.contentWindow?.postMessage({channel:'rezhim-meals-v1',type},origin)}
+function applySection(section,admin=false){if(!['routine','food','settings'].includes(section))return;activeSection=section;foodAdmin=admin;$('app-shell').dataset.section=section;$('app-shell').dataset.foodAdmin=String(admin);$('routineSection').hidden=section==='food'||admin;$('foodSection').hidden=section!=='food'&&!admin;for(const name of ['routine','food','settings'])$('app-tab-'+name).setAttribute('aria-selected',String(name===section));$('routine-day-tabs').hidden=section==='settings';$('familyQuickCompact').hidden=section==='settings';if(section==='food'||admin){renderFoodFamilyStatus();const frame=$('mealsFrame');if(!frame.getAttribute('src'))frame.src='meals/index.html?v=17';else{dispatchOpen();sendFoodPage(admin?'settings':'food-view');sendFoodPage('visible')}}window.scrollTo(0,0)}
+window.rezhimRoutineViewChanged=v=>applySection(v==='set'?'settings':'routine');
+function switchSection(section){if(section==='settings'){$('tab-set').click();return}if(section==='routine'){$('tab-today').click();return}if(section==='food')applySection('food')}
+function showFoodSettings(){applySection('settings',true)}
 const FOOD_RETURN='rezhim-v16-food-return';
-window.rezhimRoutineAutoReady=()=>{try{if(editingTemplate!==null||document.querySelector('#mealTimeDialog[open],#nextActivityHost details[open]'))return false;const frame=$('mealsFrame');if(activeSection==='food'){if(!frameLoaded||frame.contentWindow?.rezhimFoodAutoReady?.()!==true||!frame.contentWindow?.rezhimFoodView?.())return false;sessionStorage.setItem(FOOD_RETURN+'-check','1');sessionStorage.removeItem(FOOD_RETURN+'-check');return true}return !frame?.getAttribute('src')||frameLoaded&&frame.contentWindow?.rezhimFoodAutoReady?.()===true}catch{return false}};
+window.rezhimRoutineAutoReady=()=>{try{if(editingTemplate!==null||document.querySelector('#mealTimeDialog[open],#nextActivityHost details[open]'))return false;const frame=$('mealsFrame');if(foodAdmin)return false;if(activeSection==='food'){if(!frameLoaded||frame.contentWindow?.rezhimFoodAutoReady?.()!==true||!frame.contentWindow?.rezhimFoodView?.())return false;sessionStorage.setItem(FOOD_RETURN+'-check','1');sessionStorage.removeItem(FOOD_RETURN+'-check');return true}return !frame?.getAttribute('src')||frameLoaded&&frame.contentWindow?.rezhimFoodAutoReady?.()===true}catch{return false}};
 function reloadFamilyView(){if(activeSection==='food'){try{const state=$('mealsFrame').contentWindow?.rezhimFoodView?.();if(state)sessionStorage.setItem(FOOD_RETURN,JSON.stringify(state))}catch{}}location.reload()}
 function dispatchOpen(){if(frameLoaded&&pendingOpen&&origin!=='null'){const frame=$('mealsFrame');frame.contentWindow?.postMessage({channel:'rezhim-meals-v1',type:'open',...pendingOpen},origin);pendingOpen=null}}
 window.addEventListener('message',e=>{
  if(e.origin!==origin||origin==='null'||e.source!==$('mealsFrame').contentWindow)return;
  const m=e.data;if(!m||m.channel!=='rezhim-meals-v1')return;
- if(m.type==='ready'){frameLoaded=true;dispatchOpen()}
+ if(m.type==='ready'){frameLoaded=true;dispatchOpen();if(foodAdmin)sendFoodPage('settings');renderFoodFamilyStatus()}
  if(m.type==='changed'){window.rezhimMealRefresh?.();renderFoodFamilyStatus()}
  if(m.type==='family-settings')showFamilySettings();
+ if(m.type==='food-settings')showFoodSettings();
+ if(m.type==='food-return')applySection('food');
  if(m.type==='backup-restored'){schedule=readSchedule();activity.reload();window.rezhimMealRefresh?.();settings();if(m.sleepChanged===true&&!(JSON.parse(localStorage.getItem('rezhim-malysha-sync-v1')||'{}')?.url))location.reload()}
  if(m.type==='saved'&&typeof m.id==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(m.id)&&['actual','plan'].includes(m.kind)&&foodEntries().some(x=>x.id===m.id&&x.kind===m.kind)){switchSection('routine');window.rezhimMealToday?.();window.rezhimMealRefresh?.()}
 });
@@ -73,6 +79,7 @@ function timeDialog(m){const existing=$('mealTimeDialog');if(existing)existing.r
 document.addEventListener('click',e=>{const b=e.target.closest('[data-routine-action]');if(!b)return;const a=b.dataset.routineAction,id=b.dataset.id;
  if(a==='section')switchSection(b.dataset.v);
  else if(a==='family-settings')showFamilySettings();
+ else if(a==='food-settings')showFoodSettings();
  else if(a==='meal-new')openMeal('', 'plan');
  else if(a==='meal-new-fact')openMeal('', 'actual');
  else if(a==='meal-plan')openMeal(id,'plan');
@@ -84,7 +91,7 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-routine-ac
  else if(a==='template-toggle'){persistSchedule({...schedule,templates:schedule.templates.map(t=>t.id===id?{...t,enabled:!t.enabled}:t)});document.activeElement?.blur();settings();window.rezhimMealRefresh?.()}
  else if(a==='template-delete'&&confirm('Удалить шаблон? Прошедшие события и записи сохранятся.')){persistSchedule({...schedule,templates:schedule.templates.filter(t=>t.id!==id)});if(editingTemplate===id)editingTemplate=null;document.activeElement?.blur();settings();window.rezhimMealRefresh?.()}
 });
-const activity=createActivityController({storage:editorStorage,onChange:()=>window.rezhimMealRefresh?.(),onMeal:row=>openMeal(row.id,row.kind==='actual'?'actual':'plan')});
+const activity=createActivityController({settingsHost:$('activitySettingsHost'),storage:editorStorage,onChange:()=>window.rezhimMealRefresh?.(),onMeal:row=>openMeal(row.id,row.kind==='actual'?'actual':'plan')});
 function analytics(context){const host=$('weeklyAnalytics');if(!host)return;const d=foodData();mountWeeklyAnalytics(host,{...context,entries:d.entries,foods:d.foods})}
 const notice=$('jointJournalNotice');if(notice){const family=familyUi=mountFamilySync(notice,{onDataApplied:reloadFamilyView});if(family.emailCallback||family.invitationCallback)showFamilySettings()}
 window.rezhimMealHooks={timeline,settings,analytics};window.rezhimMealRefresh?.();settings();try{if(sessionStorage.getItem(FOOD_RETURN))switchSection('food')}catch{}

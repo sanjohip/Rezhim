@@ -46,7 +46,7 @@ const hm=ts=>Number.isFinite(ts)?new Date(ts).toLocaleTimeString('ru-RU',{hour:'
 const h=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e};
 function b(label,fn,cls='next-btn'){const e=h('button',cls,label);e.type='button';e.addEventListener('click',fn);return e}
 function anchorLabel(t){return t.anchor==='fixed'?'В '+t.clock:(t.anchor==='morningWake'?'Утренний подъём':'Пробуждение после сна '+t.napIndex)+' + '+Math.floor(t.offsetMinutes/60)+' ч '+t.offsetMinutes%60+' мин'}
-export function createActivityController({onChange=()=>{},onMeal=()=>{},onSleep=null,storage=globalThis.localStorage}={}){
+export function createActivityController({onChange=()=>{},onMeal=()=>{},onSleep=null,storage=globalThis.localStorage,settingsHost=null}={}){
  let state,warning=false,ctx=null,container=null,editId=null,editTime=null,lastSleepAction=0,lastPaintSig='',nextAt=null,stateRevision=0;
  const read=()=>{try{storage?.accept?.(KEY);const raw=storage?.getItem(KEY);return raw?validateActivities(JSON.parse(raw)):emptyActivities()}catch{warning=true;return emptyActivities()}};
  state=read();
@@ -58,11 +58,11 @@ export function createActivityController({onChange=()=>{},onMeal=()=>{},onSleep=
   const rows=currentRows(),candidates=nextCandidates({...ctx,activities:rows}),next=candidates.filter(x=>x.ts===candidates[0]?.ts),sig=JSON.stringify([ctx.date,stateRevision,warning,next.map(x=>[x.id,x.ts,x.label])]);
   nextAt=next[0]?.ts??null;let shell=container.querySelector('.next-activity-card'),settings=shell?.querySelector('details');
   if(shell&&sig===lastPaintSig&&!force){const el=shell.querySelector('.next-countdown');if(el&&next[0])el.textContent=countdown(next[0].ts,Date.now());return}
-  if(shell&&settings?.open&&!force&&container.contains(document.activeElement)){const summary=shell.querySelector('.next-activity-top');summary.replaceChildren(...top(next));return}
-  const opened=settings?.open||!!editId||!!editTime;
+  if(shell&&!force&&(settings?.open&&container.contains(document.activeElement)||settingsHost?.contains(document.activeElement))){const summary=shell.querySelector('.next-activity-top');summary.replaceChildren(...top(next));return}
+  const opened=settings?.open||(!settingsHost&&!!editId)||!!editTime;
   shell=h('section','next-activity-card');shell.setAttribute('aria-label','Что дальше?');
   const summary=h('div','next-activity-top');summary.append(...top(next));shell.append(summary);
-  const details=h('details','next-activity-details');details.open=opened;details.append(h('summary',null,'Дела и настройки дня'));shell.append(details);
+  const details=h('details','next-activity-details');details.open=opened;details.append(h('summary',null,settingsHost?'Дела на этот день':'Дела и настройки дня'));shell.append(details);
   const tracker=h('section','next-activity-list');tracker.append(h('h3',null,'Дела на этот день'));
   if(!rows.length)tracker.append(h('p','next-muted','Дел пока нет. Добавьте прогулку, купание или другое семейное событие.'));
   for(const a of rows.sort((a,b)=>(a.ts??Infinity)-(b.ts??Infinity))){
@@ -76,7 +76,7 @@ export function createActivityController({onChange=()=>{},onMeal=()=>{},onSleep=
   const templates=h('section','next-activity-list');templates.append(h('h3',null,'Семейные шаблоны'));
   for(const t of state.schedule.templates){const row=h('article','next-activity-row'),info=h('div');info.append(h('strong',null,t.label),h('small','next-muted',anchorLabel(t)+(state.oneOff[t.id]?' · '+state.oneOff[t.id]:' · каждый день')+(t.enabled?'':' · пауза')));row.append(info);
    const acts=h('div','next-actions');acts.append(b('Изменить',()=>{editId=t.id;paint(true)}),b(t.enabled?'Пауза':'Включить',()=>update({...state,schedule:{...state.schedule,templates:state.schedule.templates.map(x=>x.id===t.id?{...x,enabled:!x.enabled}:x)}})),b('Удалить',()=>{if(!confirm('Удалить шаблон? Прошедшие отметки сохранятся.'))return;const oneOff={...state.oneOff},details={...state.details};delete oneOff[t.id];delete details[t.id];editId=null;update({...state,oneOff,details,schedule:{...state.schedule,templates:state.schedule.templates.filter(x=>x.id!==t.id)}})}));row.append(acts);templates.append(row)
-  }details.append(templates,form());
+  }if(settingsHost){settingsHost.replaceChildren(templates,form())}else details.append(templates,form());
   if(warning)shell.append(h('p','next-warning','Не удалось сохранить дела в браузере. Изменения могут пропасть после закрытия.'));
   container.replaceChildren(shell);lastPaintSig=sig
  }

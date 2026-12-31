@@ -1,0 +1,197 @@
+/* V17 — dedicated settings navigation. Layout only; local data and rules unchanged. */
+#app-shell .app-switch {
+  grid-template-columns:repeat(3,minmax(0,1fr));
+  gap:4px;
+  padding:4px;
+  border-radius:18px;
+}
+#app-shell .app-tab {
+  min-width:0;
+  min-height:46px;
+  padding:7px 5px;
+  font-size:clamp(13px,3.8vw,15px);
+  font-weight:650;
+  line-height:1.2;
+  text-align:center;
+  white-space:normal;
+  overflow-wrap:normal;
+  word-break:normal;
+  border-radius:13px;
+}
+#app-shell .app-tab[aria-selected="true"] {
+  background:var(--food-base);
+  color:var(--food-ink);
+  box-shadow:0 2px 6px rgba(48,72,48,.045);
+}
+#app-shell .app-tab[data-v="routine"][aria-selected="true"] {
+  background:var(--sleep-soft);
+  color:var(--ink);
+}
+#app-shell .app-tab[data-v="settings"][aria-selected="true"] {
+  background:var(--food-base);
+  color:var(--food-ink);
+}
+#app-shell #routine-day-tabs { grid-template-columns:repeat(2,minmax(0,1fr)); }
+#app-shell #routine-day-tabs .tab { min-height:44px; padding:6px; }
+#app-shell[data-section="settings"] #routineSection > .top,
+#app-shell[data-section="settings"] #familyQuickCompact {
+  display:none;
+}
+
+/* Tiny date-adjacent sync indicator, also shared by the food iframe.
+   Only the dot carries state color; the accessible text also describes state. */
+.family-status-compact,
+#app-shell .family-status-compact {
+  --sync-dot-local:#b3483a;
+  --sync-dot-confirmed:#2a8050;
+  --sync-dot-pending:#a66a1e;
+  display:inline-flex;
+  position:relative;
+  align-items:center;
+  justify-content:flex-end;
+  gap:5px;
+  min-height:28px;
+  min-width:0;
+  max-width:100%;
+  width:auto;
+  margin:0;
+  padding:4px 0;
+  color:var(--muted,#596b5c);
+  background:transparent;
+  border:0;
+  border-radius:8px;
+  box-shadow:none;
+  font:500 12px/1.3 var(--f-body,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif);
+  text-align:right;
+  white-space:normal;
+  overflow-wrap:anywhere;
+}
+.family-status-compact .sync-dot {
+  width:7px;
+  height:7px;
+  flex:0 0 7px;
+  border-radius:50%;
+  background:var(--sync-dot-local);
+}
+.family-status-compact[data-sync-kind="green"] .sync-dot,
+.family-status-compact .sync-dot[data-sync-kind="green"] { background:var(--sync-dot-confirmed); }
+.family-status-compact[data-sync-kind="red"] .sync-dot,
+.family-status-compact .sync-dot[data-sync-kind="red"] { background:var(--sync-dot-local); }
+.family-status-compact[data-sync-kind="amber"] .sync-dot,
+.family-status-compact .sync-dot[data-sync-kind="amber"] { background:var(--sync-dot-pending); }
+.family-status-compact > span:not(.sync-dot) { min-width:0; }
+.family-status-compact:focus-visible,
+#app-shell .family-status-compact:focus-visible {
+  outline:3px solid var(--focus,#e99868);
+  outline-offset:3px;
+}
+/* Expand tap target without a visible account button or banner. */
+.family-status-compact::after {
+  content:"";
+  position:absolute;
+  inset:-8px -5px;
+}
+#app-shell .date-col { gap:0; max-width:100%; min-width:0; }
+#app-shell #familyQuickCompact { align-self:flex-end; }
+#familyCompactLabel { min-width:0; font-size:12px; line-height:1.3; }
+@media (prefers-color-scheme:dark) {
+  :root:not([data-theme="light"]) .family-status-compact {
+    --sync-dot-local:#f17c70;
+    --sync-dot-confirmed:#73d39a;
+    --sync-dot-pending:#e9bd73;
+  }
+}
+:root[data-theme="dark"] .family-status-compact {
+  --sync-dot-local:#f17c70;
+  --sync-dot-confirmed:#73d39a;
+  --sync-dot-pending:#e9bd73;
+}
+
+/* One settings destination: access, daily schedule, backup and advanced admin. */
+#app-shell .settings-view {
+  min-width:0;
+  display:flex;
+  flex-direction:column;
+  gap:14px;
+}
+#app-shell .settings-header {
+  min-width:0;
+  display:grid;
+  gap:5px;
+  margin:0;
+  padding:3px 1px 5px;
+}
+#app-shell .settings-header h1,
+#app-shell .settings-header h2 {
+  margin:0;
+  font-size:clamp(25px,7vw,33px);
+  letter-spacing:-.03em;
+  line-height:1.15;
+  font-weight:650;
+}
+#app-shell .settings-header p {
+  margin:0;
+  color:var(--muted);
+  font-size:14px;
+  line-height:1.45;
+}
+#app-shell .settings-view > *,
+#app-shell #familyQuickActions > *,
+#app-shell #activitySettingsHost > * { min-width:0; max-width:100%; }
+#app-shell .settings-view #familyQuickStatus { margin:0 !important; }
+#app-shell #familyQuickActions { min-width:0; }
+#app-shell .settings-food-link {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  flex-wrap:wrap;
+  gap:9px;
+  padding:14px;
+  background:var(--food-faint);
+  border:1px solid var(--line);
+  border-radius:18px;
+}
+#app-shell .settings-food-link > * { min-width:0; }
+#app-shell .settings-food-link p {
+  margin:2px 0 0;
+  color:var(--muted);
+  font-size:14px;
+  line-height:1.4;
+}
+#app-shell #foodSettingsLink {
+  min-height:44px;
+  max-width:100%;
+  padding:8px 12px;
+  color:var(--food-ink);
+  background:var(--food-base);
+  white-space:normal;
+}
+#app-shell .settings-danger {
+  border:1px solid var(--line);
+  background:var(--surface);
+  min-width:0;
+  padding:14px;
+  border-radius:18px;
+}
+#app-shell .settings-danger h2,
+#app-shell .settings-danger h3 { margin:0; font-size:17px; }
+#app-shell .settings-danger p { margin:5px 0; color:var(--muted); font-size:14px; }
+#app-shell .settings-danger button {
+  min-height:44px;
+  white-space:normal;
+  color:var(--warn-day);
+}
+#app-shell :where(.app-tab,#routine-day-tabs .tab,#familyQuickCompact,#foodSettingsLink):focus-visible {
+  outline:3px solid var(--focus);
+  outline-offset:3px;
+}
+@media (max-width:380px) {
+  #app-shell .app-switch { gap:3px; padding:4px; }
+  #app-shell .app-tab { padding-inline:3px; font-size:13px; }
+  #app-shell .family-status-compact { padding-block:4px; gap:5px; }
+  #app-shell .settings-view { gap:12px; }
+  #app-shell .settings-header { padding-block:2px; }
+}
+@media (prefers-reduced-motion:reduce) {
+  #app-shell .app-tab:active { transform:none; }
+}

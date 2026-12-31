@@ -1,0 +1,5 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {familyCompactPresentation as compact} from '../js/family-sync-ui.mjs';
+const view={role:'member',autoEnabled:true,phase:'synced',lastSuccessfulAt:1700000000000},local={kind:'saved'};
+test('compact status is green only for confirmed current copy; no detail or identifier',()=>{assert.deepEqual(compact({view,local}),{kind:'green',label:'Синхронизировано'});for(const x of [{online:false},{local:{kind:'local'}},{view:{...view,role:null}},{view:{...view,phase:'error'}}])assert.deepEqual(compact({view,local,...x}),{kind:'red',label:'Локальная версия'});assert.deepEqual(compact({view,local,queued:true}),{kind:'amber',label:'Синхронизация…'});assert.deepEqual(compact({view:{...view,phase:'deferred'},local}),{kind:'amber',label:'Ожидает сверки'});assert.deepEqual(compact({view:{...view,phase:'conflict'},local}),{kind:'amber',label:'Ожидает сверки'});assert.deepEqual(compact({view:{...view,autoEnabled:false},local:{kind:'dirty'}}),{kind:'red',label:'Локальная версия'})});

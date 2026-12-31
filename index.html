@@ -228,6 +228,7 @@ body { margin: 0; }
 <link rel="stylesheet" href="css/family-sync.css">
 <link rel="stylesheet" href="css/weekly-analytics.css">
 <link rel="stylesheet" href="js/next-activity.css">
+<link rel="stylesheet" href="css/v17-settings.css">
 </head>
 <body>
 
@@ -238,20 +239,20 @@ body { margin: 0; }
 
 <div class="wrap" id="app-shell" data-section="routine">
   <header class="app-header"><div class="app-switch" role="tablist" aria-label="Разделы приложения">
-      <button type="button" class="app-tab" id="app-tab-routine" role="tab" data-routine-action="section" data-v="routine" aria-selected="true" aria-controls="routineSection">Распорядок</button>
+      <button type="button" class="app-tab" id="app-tab-routine" role="tab" data-routine-action="section" data-v="routine" aria-selected="true" aria-controls="routineSection">Режим</button>
       <button type="button" class="app-tab" id="app-tab-food" role="tab" data-routine-action="section" data-v="food" aria-selected="false" aria-controls="foodSection">Моя тарелочка</button>
+      <button type="button" class="app-tab" id="app-tab-settings" role="tab" data-routine-action="section" data-v="settings" aria-selected="false" aria-controls="setView">Настройки</button>
   </div></header>
   <div id="routineSection" role="tabpanel" aria-labelledby="app-tab-routine">
   <header class="top">
-    <div class="title-row"><h1>Распорядок</h1><div class="date-col"><span class="date" id="dateLine"></span><span class="syncchip" id="syncChip" hidden></span></div></div>
-    <div class="tabs" role="tablist">
+    <div class="title-row"><h1>Распорядок</h1><div class="date-col"><span class="date" id="dateLine"></span><button id="familyQuickCompact" class="family-status-compact" type="button" data-routine-action="family-settings" data-sync-kind="red" aria-label="Синхронизация — открыть настройки"><span class="sync-dot" aria-hidden="true"></span><span id="familyCompactLabel" role="status">Локальная версия</span></button></div></div>
+    <div class="tabs" id="routine-day-tabs" role="tablist">
       <button class="tab" role="tab" id="tab-today" data-act="tab" data-v="today" aria-selected="true">Сегодня</button>
-      <button class="tab" role="tab" id="tab-set" data-act="tab" data-v="set" aria-selected="false">Режим</button>
+      <button class="tab" role="tab" id="tab-set" data-act="tab" data-v="set" aria-selected="false" hidden>Настройки</button>
       <button class="tab" role="tab" id="tab-arc" data-act="tab" data-v="arc" aria-selected="false">Архив</button>
     </div>
   </header>
 
-  <section id="familyQuickStatus" class="family-sync-card" aria-label="Синхронизация двух телефонов" style="margin:8px 12px"></section>
   <div id="sleepIntegrityBanner" class="notice" role="alert" hidden><strong>Архив сна требует восстановления.</strong> Запись сна временно заблокирована, исходные данные не изменены. <button class="btn" data-act="tab" data-v="set">Открыть защиту архива</button></div>
   <main id="todayView" class="wrap" style="max-width:none">
     <div class="notice" id="notice">
@@ -276,10 +277,14 @@ body { margin: 0; }
     <div class="editor" id="missed" hidden></div>
     <div class="editor" id="editor" hidden></div>
     <section class="card" id="timeline" aria-label="День"></section>
-    <div class="foot"><button class="link" id="reset" data-act="reset">Сбросить день</button></div>
   </main>
 
-  <section id="setView" class="wrap" style="max-width:none" hidden>
+  <section id="setView" class="wrap settings-view" style="max-width:none" hidden>
+    <header class="settings-header"><h2>Настройки</h2><p class="set-note">Сон, питание, семейный доступ и резервные копии.</p><small class="set-note">Версия 17</small></header>
+    <section id="familyQuickStatus" class="family-sync-card" aria-label="Подключение семьи"></section>
+    <section class="card" id="jointJournalNotice" aria-label="Совместный дневник"></section>
+    <section class="card settings-food-link"><div class="card-h"><h2>Настройки питания</h2></div><p class="set-note">Шаблоны приёмов пищи и резервные копии дневника.</p><button id="foodSettingsLink" class="btn" data-routine-action="food-settings">Открыть настройки питания</button></section>
+    <section class="card" id="activitySettingsHost" aria-label="Семейные дела"></section>
     <p class="set-note">Укажите, сколько малыш бодрствует перед каждым сном и сколько спит. После последнего бодрствования начинается ночной сон. Изменения сразу пересчитывают сегодняшний день. Последнее бодрствование подгоняется так, чтобы за день набралась сумма бодрствования из режима.</p>
     <div class="card">
       <div id="setRows"></div>
@@ -290,15 +295,15 @@ body { margin: 0; }
       <div class="sum" id="sum"></div>
     </div>
     <section class="card meal-schedule-card" id="mealScheduleCard" aria-label="Время питания"><div class="card-h"><h2>Время питания</h2></div><div id="mealScheduleBody"></div></section>
-    <section class="card" id="jointJournalNotice" aria-label="Совместный дневник"></section>
     <section class="card" id="syncCard" aria-label="Резервная копия старого архива сна">
-      <div class="card-h"><h2>Резервная копия старого архива сна</h2></div>
+      <div class="card-h"><h2>Резервная копия старого архива сна</h2><span class="syncchip" id="syncChip" hidden></span></div>
       <div id="syncBody" style="padding-bottom:10px"></div>
     </section>
     <section class="card" id="remCard" aria-label="Напоминание «скоро спать»">
       <div class="card-h"><h2>Напоминание «скоро спать»</h2></div>
       <div id="remBody" style="padding-bottom:10px"></div>
     </section>
+    <section class="card settings-danger"><div class="card-h"><h2>Управление днём</h2></div><p class="set-note">Сброс текущего дня требует отдельного подтверждения.</p><button class="link" id="reset" data-act="reset">Сбросить день</button></section>
   </section>
   <section id="arcView" class="wrap" style="max-width:none" hidden>
     <p class="set-note">Все сохранённые на этом устройстве дни. День попадает сюда, когда утром вы нажимаете «Проснулся — новый день». Нажмите на день, чтобы увидеть подробности.</p>
@@ -309,7 +314,6 @@ body { margin: 0; }
   </section>
   </div>
   <section id="foodSection" role="tabpanel" aria-labelledby="app-tab-food" class="routine-food-view" hidden>
-    <section class="meal-family-status" aria-label="Хранение дневника питания"><div><strong id="food-family-status" role="status">Хранится на этом устройстве</strong><p id="food-family-detail" class="meal-local-note">Подключитесь к семейному дневнику, чтобы данные стали общими.</p></div><button type="button" class="btn" data-routine-action="family-settings">Совместный дневник</button></section>
     <iframe id="mealsFrame" class="meals-frame" title="Моя тарелочка" loading="lazy"></iframe>
   </section>
 </div>
@@ -1176,6 +1180,7 @@ body { margin: 0; }
   }
   function setView(v) {
     view = v;
+    if(window.rezhimRoutineViewChanged)window.rezhimRoutineViewChanged(v);
     $('todayView').hidden = v !== 'today';
     $('setView').hidden = v !== 'set';
     $('arcView').hidden = v !== 'arc';
@@ -1282,6 +1287,6 @@ body { margin: 0; }
   setInterval(function () { if (SY.cfg && !document.hidden) { flush(); syncResume(); } }, 20000);
 })();
 </script>
-<script type="module" src="js/routine.mjs"></script>
+<script type="module" src="js/routine.mjs?v=17"></script>
 </body>
 </html>
