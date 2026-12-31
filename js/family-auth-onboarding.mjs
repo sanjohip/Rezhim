@@ -1,6 +1,6 @@
 import {familyActivationAvailable,productionFamilyActivation} from './family-activation.mjs';
 import {ANONYMOUS_PROVIDER,EMAIL_PROVIDER,GOOGLE_PROVIDER,validFamilyUid,validEmail,verifiedFamilyProvider} from './family-auth-claims.mjs';
-import {parseInvitation} from './family-invite.mjs';
+import {parseAnyInvitation} from './family-invite.mjs';
 // Auth-only onboarding: no Firestore/RTDB, diary payloads, telemetry or app-owned credentials.
 // This gate is independent of the family data adapter. Enable only after exact Web App verification.
 const AUTH_GATE=Object.freeze({enabled:true,origin:'https://sanjohip.github.io',path:'/Rezhim/',web:Object.freeze({apiKey:'AIzaSyARRb92X1GwAjs-NphjCH9JDPF-bZYrnhA',authDomain:'rezhim-fb679.firebaseapp.com',projectId:'rezhim-fb679',appId:'1:170176358218:web:1879976942d7b362ffc3b3'})});
@@ -64,7 +64,7 @@ function make({gate,loadSdk,onChange,activationAvailable=()=>false,createActivat
  async function signOut(){return run(async()=>{interactive=true;clearIdentity();clearEmail();try{if(auth)await sdk.signOut(auth);return set(auth?'ready':'setup','Вы вышли. Данные этого устройства не изменились.')}finally{interactive=false}},'retry-auth')}
  // Only an explicit, structurally valid code on a personal, persistable device can create anonymous auth.
  // A failed attempt can reuse the same local anonymous UID with a corrected code; reload never creates one.
- async function redeemInvitation(value){if(!auth||!sdk||busy)return view();const invite=parseInvitation(value);if(!invite)return set(phase,errorText({code:'invalid-invite'}));
+ async function redeemInvitation(value){if(!auth||!sdk||busy)return view();const invite=parseAnyInvitation(value);if(!invite)return set(phase,errorText({code:'invalid-invite'}));
   if(!['ready','awaiting-membership','email-sent'].includes(phase)||auth.currentUser&&provider!==ANONYMOUS_PROVIDER)return set(phase,'Сначала завершите другой вход или явно выйдите из него.');
   if(!remembered||!pref.enabled()||!sdk.browserLocalPersistence)return set(phase,'Отметьте запоминание входа на личном телефоне. Без постоянного хранения код не используется.');
   if(!activationAvailable()||!createActivation)return set(phase,'Безопасное подключение в этом браузере пока недоступно. Код не использован.');
