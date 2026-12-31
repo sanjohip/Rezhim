@@ -19,7 +19,7 @@ function config(win,nap){if(!Array.isArray(win)||win.length<2||win.length>5||!Ar
 function over(o){if(!o||typeof o!=='object'||Array.isArray(o)||Object.entries(o).some(([k,v])=>!/^\d+$/.test(k)||+k>9||!Number.isFinite(v)||Math.abs(v)>1440))throw Error('Некорректные изменения сна');return {...o}}
 function notes(a){if(a===undefined)return [];if(!Array.isArray(a)||a.length>400||a.some(x=>!['q','w'].includes(x)))throw Error('Некорректные ночные отметки');return [...a]}
 export function validateSleep(data){
- if(!data||!data.S||!data.ST||!Array.isArray(data.AR)||data.AR.length>14)throw Error('Некорректный архив сна');
+ if(!data||!data.S||!data.ST||!Array.isArray(data.AR)||data.AR.length>3660)throw Error('Некорректный архив сна');
  const S={...config(data.S.win,data.S.nap),custom:!!data.S.custom};
  const ST={events:timeList(data.ST.events,10),over:over(data.ST.over||{}),nw:timeList(data.ST.nw||[]),qw:timeList(data.ST.qw||[]),nl:notes(data.ST.nl)};
  const AR=data.AR.map(a=>{const c=config(a.win,a.nap),ev=timeList(a.ev,10);if(ev.length<2||!Number.isFinite(a.nightEnd)||a.nightEnd<ev[ev.length-1]||a.nightEnd>8640000000000000)throw Error('Некорректный день архива');return {...c,ev,over:over(a.over||{}),nightEnd:a.nightEnd,nw:timeList(a.nw||[]),qw:timeList(a.qw||[]),nl:notes(a.nl)}});
@@ -51,16 +51,10 @@ export function restoreLocal(storage,prepared,includeSleep=false){
  if(prepared.rotation!==undefined)changes.push([rotationKey(mode),validateRotation(prepared.rotation)]);
  if(prepared.introductions!==undefined)changes.push([INTRO_KEYS[mode],validateIntroductions(prepared.introductions)]);
  if(mode==='personal')changes.push([SCHEDULE,validateSchedule(prepared.schedule)],[ACTIVITY,validateActivities(prepared.activities)])}
- if(includeSleep&&prepared.sleep){
-  if(mode!=='personal')throw Error('Нельзя восстановить сон из демо.');
-  const sync=storage.getItem(SYNC);if(sync!==null){let cfg;try{cfg=JSON.parse(sync)}catch{throw Error('Состояние синхронизации не удалось проверить. Сон не восстановлен.')}if(cfg?.url&&cfg?.code)throw Error('Сон нельзя восстановить, пока включена общая синхронизация. Импортируйте без сна.')}
-  const old=storage.getItem(SLEEP),s=validateSleep(prepared.sleep);
-  if(old){const prior=JSON.parse(old);if(prior?.S?.remind)s.S.remind=prior.S.remind}
-  changes.push([SLEEP,s]);
- }
+ if(includeSleep&&prepared.sleep)throw Error('Сон восстанавливается отдельно в разделе Режим → Защита архива; синхронизация не изменяется.');
  const old=changes.map(([key])=>[key,storage.getItem(key)]),written=[];
  try{for(const [key,val] of changes){storage.setItem(key,JSON.stringify(val));written.push(key)}}catch(err){let incomplete=false;for(const [key,value] of old.reverse()){if(!written.includes(key))continue;try{if(value===null)storage.removeItem(key);else storage.setItem(key,value)}catch{incomplete=true}}throw Error(incomplete?'Не удалось полностью отменить восстановление. Не закрывайте страницу, сохраните копию исходного файла.':'Восстановление отменено: не удалось записать данные, предыдущие значения возвращены.')}
- return {ok:true,sleepChanged:includeSleep&&!!prepared.sleep};
+ return {ok:true,sleepChanged:false};
 }
 export function sanitizedSleepRows(storage){
  const raw=storage.getItem(SLEEP);if(!raw)return [];

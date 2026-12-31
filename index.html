@@ -343,6 +343,8 @@ body { margin: 0; }
   var AR = [];
   var SY = { cfg: null, dev: null, status: 'wait', dirty: false, inflight: false, es: null, lastRemoteRev: 0, seeded: false, offTimer: null, rev: 0 };
   var SYNC_KEY = 'rezhim-malysha-sync-v1';
+  var SLEEP_RECOVERY_KEY = 'rezhim-sleep-recovery-v1', recoveryCandidate = null, recoverySource = '', recoveryDownloaded = false, recoveryRaw = null, sleepStorageWarning = '', sleepRawBaseline = null;
+  // Emergency safety mode: legacy remote transport is read-only and manual.
   var pendingRender = false;
   var whenOpen = false, actHM = null, missedOpen = false, flashTimer = null, remTimer = null;
   var NTFY = 'https://ntfy.sh';
@@ -395,16 +397,15 @@ body { margin: 0; }
     }
   }
   function load() {
-    try { var raw = localStorage.getItem(KEY); if (raw) ingest(JSON.parse(raw)); } catch (e) {}
+    try { var raw = localStorage.getItem(KEY); sleepRawBaseline=raw; if (raw) ingest(JSON.parse(raw)); } catch (e) { sleepStorageWarning='Не удалось прочитать локальный архив. Не изменяйте записи до восстановления.'; }
   }
-  function persistLocal() {
-    try { localStorage.setItem(KEY, JSON.stringify({ S: S, ST: ST, AR: AR })); } catch (e) {}
-  }
-  function save() {
-    persistLocal();
-    if (SY.cfg) { SY.dirty = true; flush(); }
-    scheduleReminder();
-  }
+  function sleepSnapshot() { return { S: S, ST: ST, AR: AR }; }
+  function sleepWriteLock(fn,requireLock) { if(typeof navigator!=='undefined'&&navigator.locks&&typeof navigator.locks.request==='function')return navigator.locks.request('rezhim-legacy-sleep-write-v1',{mode:'exclusive'},fn); if(requireLock){recoveryNotice('Этот браузер не поддерживает безопасное восстановление. Скачайте копию и откройте современный Safari или Chrome.');return false;} return fn(); }
+  function persistLocal() { var next=JSON.stringify(sleepSnapshot());return sleepWriteLock(function(){
+    try { var old=localStorage.getItem(KEY); if(old!==sleepRawBaseline)throw Error('local-changed'); if (old !== next) { if (old) localStorage.setItem(SLEEP_RECOVERY_KEY, old); localStorage.setItem(KEY, next); sleepRawBaseline=next; } sleepStorageWarning = ''; return true; }
+    catch (e) { sleepStorageWarning = 'Не удалось сохранить сон. В Режиме скачайте текущие отметки из памяти перед закрытием.'; var w = $('sleepRecoveryNotice'); if (w) w.textContent = sleepStorageWarning; return false; }
+  },false); }
+  function save() { persistLocal(); scheduleReminder(); }
 
   /* ---------- the schedule ----------
      Segments in order: awake 1, nap 1, awake 2, nap 2, ..., awake N, night.
@@ -894,10 +895,7 @@ body { margin: 0; }
   }
 
   /* ---------- archive ---------- */
-  function pruneAR() {
-    var cut = Date.now() - 14 * DAY;
-    AR = AR.filter(function (e) { return e.ev[0] >= cut; }).slice(0, 14);
-  }
+  function pruneAR() { /* No automatic archive deletion. */ }
   function hmOfDay(m) { m = Math.round(m); return pad(Math.floor(m / 60) % 24) + ':' + pad(m % 60); }
   function xPct(ts, d0) {
     var h = (ts - d0) / 3600000;
@@ -988,10 +986,9 @@ body { margin: 0; }
     } catch (e) {}
     if (!SY.dev) SY.dev = randStr(10);
     if (!SY.cfg) {
-      var p = parseSync(location.hash || '');
-      if (p && p.code) SY.cfg = { url: p.url, code: p.code };
+      // Do not accept a new synchronization code from a URL during recovery.
     }
-    saveCfg();
+    // Existing saved configuration is read only; do not rewrite it at startup.
   }
   var endpoint = function () { return SY.cfg.url + '/' + SY.cfg.code + '.json'; };
   function codeStr() { return SY.cfg.url.replace(/^https:\/\//, '') + '|' + SY.cfg.code; }
@@ -1003,83 +1000,44 @@ body { margin: 0; }
     if (!SY.cfg) { c.hidden = true; return; }
     c.hidden = false;
     c.className = 'syncchip ' + st;
-    c.textContent = st === 'ok' ? 'Общий день: синхронизировано' : st === 'offline' ? 'Нет связи, отправим позже' : st === 'error' ? 'Нет доступа к базе' : 'Подключаемся…';
+    c.textContent = st === 'paused' ? 'Сон: синхронизация приостановлена' : st === 'ok' ? 'Общий день: синхронизировано' : st === 'offline' ? 'Нет связи, отправим позже' : st === 'error' ? 'Нет доступа к базе' : 'Подключаемся…';
   }
-  function flush() {
-    if (!SY.cfg || !SY.dirty || SY.inflight) return;
-    SY.inflight = true; SY.dirty = false;
-    SY.rev = Math.max(Date.now(), SY.rev + 1);
-    var body = JSON.stringify({ rev: SY.rev, by: SY.dev, d: JSON.stringify({ S: S, ST: ST, AR: AR }) });
-    fetch(endpoint(), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: body })
-      .then(function (r) {
-        if (!r.ok) { var er = new Error('http'); er.status = r.status; throw er; }
-        SY.lastRemoteRev = SY.rev;
-        setStatus('ok');
-      })
-      .catch(function (er) { SY.dirty = true; setStatus(er && (er.status === 401 || er.status === 403) ? 'error' : 'offline'); })
-      .then(function () { SY.inflight = false; if (SY.dirty && SY.status === 'ok') flush(); });
+  function flush() { /* No legacy writes in safe recovery mode. */ }
+  function handleRemote(data) { /* Never apply unsolicited snapshots. */ }
+  function applyRemote(str) { return false; }
+  function validSleepRecovery(input) {
+    var o = input && input.format === 'rezhim-sleep-recovery' ? input.data : input && input.sleep ? input.sleep : input;
+    function times(a, max) { return Array.isArray(a) && a.length <= max && a.every(function(x,i){return Number.isFinite(x) && x > 0 && x <= 8640000000000000 && (i===0 || x>=a[i-1]);}); }
+    function cfg(x){return x && Array.isArray(x.win) && x.win.length>=2 && x.win.length<=5 && Array.isArray(x.nap) && x.nap.length===x.win.length-1 && x.win.concat(x.nap).every(function(n){return Number.isFinite(n)&&n>=5&&n<=1440;});}
+    function marks(x){return times(x.nw||[],400)&&times(x.qw||[],400)&&(!x.nl||Array.isArray(x.nl)&&x.nl.length<=400&&x.nl.every(function(n){return n==='q'||n==='w';}));}
+    function over(x){return !x || typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).every(function(k){return /^\d+$/.test(k)&&+k<=9&&Number.isFinite(x[k])&&Math.abs(x[k])<=1440;});}
+    if (!o || !cfg(o.S) || !o.ST || !times(o.ST.events,10) || !marks(o.ST) || !over(o.ST.over) || !Array.isArray(o.AR) || o.AR.length>3660 || !o.AR.every(function(x){return cfg(x)&&times(x.ev,10)&&x.ev.length>=2&&Number.isFinite(x.nightEnd)&&x.nightEnd>=x.ev[x.ev.length-1]&&marks(x)&&over(x.over);})) throw Error('Некорректный архив сна. Ничего не изменено.');
+    // Keep only legacy sleep fields; never import account/config or reminder target.
+    return {S:{win:o.S.win,nap:o.S.nap,custom:!!o.S.custom,remind:S.remind},ST:{events:o.ST.events,over:o.ST.over||{},nw:o.ST.nw||[],qw:o.ST.qw||[],nl:o.ST.nl||[]},AR:o.AR.map(function(x){return {ev:x.ev,win:x.win,nap:x.nap,over:x.over||{},nightEnd:x.nightEnd,nw:x.nw||[],qw:x.qw||[],nl:x.nl||[]};})};
   }
-  function handleRemote(data) {
-    if (data == null) {
-      if (!SY.seeded) { SY.seeded = true; SY.dirty = true; flush(); }
-      return;
-    }
-    if (typeof data !== 'object' || typeof data.d !== 'string') return;
-    if (data.by === SY.dev) { SY.lastRemoteRev = data.rev; return; }
-    if (data.rev === SY.lastRemoteRev) return;
-    SY.lastRemoteRev = data.rev;
-    applyRemote(data.d);
+  function nonDestructiveRecovery(candidate,current) {
+    function prefix(a,b){return a.every(function(x,i){return b[i]===x;});}
+    function sameArchive(a,b){return a.ev[0]===b.ev[0]&&JSON.stringify(a.ev)===JSON.stringify(b.ev)&&a.nightEnd===b.nightEnd&&JSON.stringify(a.nw||[])===JSON.stringify(b.nw||[])&&JSON.stringify(a.qw||[])===JSON.stringify(b.qw||[])&&JSON.stringify(a.nl||[])===JSON.stringify(b.nl||[])&&JSON.stringify(a.win)===JSON.stringify(b.win)&&JSON.stringify(a.nap)===JSON.stringify(b.nap)&&JSON.stringify(a.over||{})===JSON.stringify(b.over||{});}
+    if(!current.AR.every(function(a){return candidate.AR.some(function(b){return sameArchive(a,b);});}))return false;
+    var t=current.ST, u=candidate.ST;if(!t.events.length)return true;
+    function sameMarks(x){return prefix(t.events,x.events||x.ev)&&prefix(t.nw||[],x.nw||[])&&prefix(t.qw||[],x.qw||[])&&prefix(t.nl||[],x.nl||[]);}
+    return sameMarks(u)||candidate.AR.some(sameMarks);
   }
-  function applyRemote(str) {
-    var o;
-    try { o = JSON.parse(str); } catch (e) { return; }
-    if (!o || !o.S || !o.ST) return;
-    ingest(o);
-    persistLocal();
-    if (editing != null && editing >= ST.events.length) editing = null;
-    var a = document.activeElement;
-    if (a && (a.tagName === 'INPUT' || a.tagName === 'SELECT')) { pendingRender = true; return; }
-    rerender();
-  }
+  function recoveryNotice(text){var n=$('sleepRecoveryNotice');if(n)n.textContent=text;}
+  function downloadSleepSnapshot(snapshot,name){var text=JSON.stringify({format:'rezhim-sleep-recovery',version:1,data:snapshot},null,2),url=URL.createObjectURL(new Blob([text],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(function(){URL.revokeObjectURL(url);},1000);}
+  function downloadCurrentSleep(){try{var raw=localStorage.getItem(KEY),o=raw?JSON.parse(raw):sleepSnapshot();var cleaned=validSleepRecovery(o);if(o.S&&o.S.remind&&typeof o.S.remind==='object')cleaned.S.remind={on:!!o.S.remind.on,lead:Math.min(60,Math.max(5,Math.round(+o.S.remind.lead||15))),name:String(o.S.remind.name||'').slice(0,20)};downloadSleepSnapshot(cleaned,'сон-локальная-копия.json');recoveryRaw=raw;recoveryDownloaded=true;recoveryNotice('Локальная копия подготовлена. Сохраните файл перед проверкой другой копии.');}catch(e){recoveryNotice(e.message);}}
+  function previewSleep(input,source){recoveryCandidate=validSleepRecovery(input);recoverySource=source;renderSync();}
+  function restoreSleepPreview(){return sleepWriteLock(function(){if(!recoveryDownloaded||!recoveryCandidate){recoveryNotice('Сначала скачайте локальную резервную копию.');return false;}try{var raw=localStorage.getItem(KEY);if(raw!==recoveryRaw)throw Error('Локальные записи изменились. Скачайте свежую копию.');var old=raw?validSleepRecovery(JSON.parse(raw)):sleepSnapshot(),next=recoveryCandidate;if(!nonDestructiveRecovery(next,old)||!nonDestructiveRecovery(next,sleepSnapshot()))throw Error('Копия не содержит всех текущих записей. Восстановление заблокировано.');if(!next.ST.events.length&&!next.AR.length)throw Error('Пустую копию нельзя восстанавливать.');if(!window.confirm('Закройте все остальные вкладки приложения, включая старые версии, и убедитесь, что резервная копия сохранена. Восстановить выбранную копию только на этом устройстве? В облако ничего не отправится.'))return false;if(!nonDestructiveRecovery(next,old)||localStorage.getItem(KEY)!==raw)throw Error('Локальные записи изменились.');if(raw)localStorage.setItem(SLEEP_RECOVERY_KEY,raw);var written=JSON.stringify(next);localStorage.setItem(KEY,written);sleepRawBaseline=written;ingest(next);recoveryCandidate=null;recoveryDownloaded=false;rerender();renderSync();recoveryNotice('Архив восстановлен только на этом устройстве. Сервер не изменён.');return true;}catch(e){recoveryNotice(e.message);return false;}},true);}
+  function readLegacyCopyOnce(){if(!SY.cfg||!recoveryDownloaded||localStorage.getItem(KEY)!==recoveryRaw){recoveryNotice('Скачайте свежую локальную копию перед проверкой сервера.');return;}if(!window.confirm('Однократно прочитать сохранённую серверную копию сна? Записи не будут изменены.'))return;fetch(endpoint(),{cache:'no-store',method:'GET'}).then(function(r){if(!r.ok)throw Error('Серверная копия недоступна.');return r.json();}).then(function(data){if(!data||typeof data.d!=='string')throw Error('На сервере нет подходящей копии.');previewSleep(JSON.parse(data.d),'Серверная копия');}).catch(function(e){recoveryNotice(e.message);});}
   function rerender() {
     pendingRender = false;
     if (view === 'today') renderToday(); else if (view === 'set') renderSettings(); else renderArchive();
   }
-  function pull() {
-    if (!SY.cfg) return;
-    fetch(endpoint(), { cache: 'no-store' })
-      .then(function (r) { if (!r.ok) { var er = new Error('http'); er.status = r.status; throw er; } return r.json(); })
-      .then(function (data) { setStatus('ok'); handleRemote(data); flush(); })
-      .catch(function (er) { setStatus(er && (er.status === 401 || er.status === 403) ? 'error' : 'offline'); });
-  }
-  function closeStream() { if (SY.es) { try { SY.es.close(); } catch (e) {} SY.es = null; } }
-  function openStream() {
-    closeStream();
-    if (!SY.cfg || !window.EventSource) return;
-    try {
-      var es = new EventSource(endpoint());
-      SY.es = es;
-      es.addEventListener('put', function (e) {
-        try {
-          var m = JSON.parse(e.data);
-          if (m && m.path === '/') { setStatus('ok'); handleRemote(m.data); } else pull();
-        } catch (x) {}
-      });
-      es.addEventListener('patch', function () { pull(); });
-      es.onerror = function () { if (SY.cfg) setStatus(es.readyState === 2 ? 'error' : 'offline'); };
-    } catch (e) {}
-  }
-  function syncStart() {
-    if (!SY.cfg) { setStatus('wait'); return; }
-    setStatus('wait');
-    openStream();
-    pull();
-  }
-  function syncResume() {
-    if (!SY.cfg) return;
-    if (!SY.es || SY.es.readyState === 2) openStream();
-    pull();
-  }
+  function closeStream() { if (SY.es) { try { SY.es.close(); } catch(e) {} SY.es=null; } }
+  function pull() { /* No automatic reads. */ }
+  function openStream() { closeStream(); }
+  function syncStart() { closeStream(); setStatus('paused'); }
+  function syncResume() { closeStream(); }
   function copyText(txt, btn) {
     var label = btn.textContent;
     function done() { btn.textContent = 'Скопировано'; setTimeout(function () { btn.textContent = label; }, 1500); }
@@ -1093,21 +1051,10 @@ body { margin: 0; }
     try { navigator.clipboard.writeText(txt).then(done, fallback); } catch (e) { fallback(); }
   }
   function renderSync() {
-    var el = $('syncBody');
-    if (!SY.cfg) {
-      el.innerHTML = '<p class="sync-p">Подключите бесплатную базу Firebase, и оба телефона будут видеть один и тот же день, режим и архив. Если в базе уже есть данные, данные этого телефона заменятся общими.</p>' +
-        '<label class="sl" for="syncInput">Адрес базы Firebase или код с другого телефона</label>' +
-        '<input class="txt" id="syncInput" type="text" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://…firebasedatabase.app">' +
-        '<div class="err" id="syncErr" role="alert"></div>' +
-        '<div class="set-btns"><button class="btn primary" data-act="sync-on">Подключить</button></div>';
-      return;
-    }
-    el.innerHTML = '<p class="sync-p">Подключено. Отправьте эту ссылку на второй телефон и откройте её там в Safari.</p>' +
-      '<input class="txt" id="syncLink" type="text" readonly value="' + shareLink().replace(/"/g, '&quot;') + '" aria-label="Ссылка для второго телефона">' +
-      '<div class="set-btns"><button class="btn primary" data-act="sync-copy">Скопировать ссылку</button>' +
-      '<button class="btn" data-act="sync-copy-code">Скопировать код</button></div>' +
-      '<p class="sync-p">Если второй телефон не подключился сам, откройте на нём вкладку «Режим» и вставьте код в поле подключения.</p>' +
-      '<div class="set-btns"><button class="btn" id="syncOff" data-act="sync-off">Отключить на этом телефоне</button></div>';
+    var el=$('syncBody');el.innerHTML='<p class="sync-p">Защита архива: автоматическая синхронизация сна приостановлена. Записи хранятся на устройстве; сервер не изменяется. Вы можете скачать или проверить резервную копию.</p><div class="set-btns"><button class="btn primary" data-act="sleep-backup">Скачать локальную копию сна</button><button class="btn" data-act="sleep-memory-backup">Скачать текущие отметки из памяти (включая несохранённые)</button><button class="btn" data-act="sleep-recovery">Проверить предыдущую локальную копию</button><button class="btn" data-act="sleep-import">Выбрать JSON</button>'+(SY.cfg?'<button class="btn" data-act="sleep-server">Проверить серверную копию (только чтение)</button>':'')+'</div><input id="sleepRecoveryFile" type="file" accept="application/json,.json" hidden><p id="sleepRecoveryNotice" class="sync-p" role="status"></p>';
+    $('sleepRecoveryNotice').textContent=sleepStorageWarning;
+    $('sleepRecoveryFile').addEventListener('change',function(e){var f=e.target.files[0];if(!f)return;if(f.size>10000000){recoveryNotice('Файл слишком большой.');return;}f.text().then(function(t){previewSleep(JSON.parse(t),'Выбранный JSON');}).catch(function(err){recoveryNotice(err.message);});});
+    if(recoveryCandidate){var box=document.createElement('div'),p=document.createElement('p');p.className='sync-p';p.textContent=recoverySource+': дней архива '+recoveryCandidate.AR.length+', отметок текущего дня '+recoveryCandidate.ST.events.length+'. На устройстве: дней '+AR.length+', отметок '+ST.events.length+'.';box.append(p);var b=document.createElement('button');b.className='btn';b.dataset.act='sleep-restore';b.textContent='Восстановить копию только на устройстве';box.append(b);var d=document.createElement('button');d.className='btn';d.dataset.act='sleep-candidate-download';d.textContent='Скачать выбранную копию';box.append(d);el.append(box);}
   }
   function syncOn() {
     var inp = $('syncInput'), p = parseSync(inp.value);
@@ -1246,8 +1193,15 @@ body { margin: 0; }
       case 'undo': undo(); break;
       case 'nudge': nudge(+t.dataset.d); break;
       case 'nudge-reset': nudgeReset(); break;
-      case 'sync-on': syncOn(); break;
-      case 'sync-off': syncOff(); break;
+      case 'sleep-backup': downloadCurrentSleep(); break;
+      case 'sleep-memory-backup': try{downloadSleepSnapshot(validSleepRecovery(sleepSnapshot()),'сон-текущие-отметки.json');recoveryNotice('Копия текущих отметок из памяти подготовлена.');}catch(err){recoveryNotice(err.message);}break;
+      case 'sleep-recovery': try { var old=localStorage.getItem(SLEEP_RECOVERY_KEY); if(!old)throw Error('Предыдущая копия отсутствует.');previewSleep(JSON.parse(old),'Предыдущая локальная копия'); }catch(err){recoveryNotice(err.message);} break;
+      case 'sleep-import': $('sleepRecoveryFile').click(); break;
+      case 'sleep-server': readLegacyCopyOnce(); break;
+      case 'sleep-restore': restoreSleepPreview(); break;
+      case 'sleep-candidate-download': if(recoveryCandidate)downloadSleepSnapshot(recoveryCandidate,'сон-выбранная-копия.json');break;
+      case 'sync-on': break;
+      case 'sync-off': break;
       case 'sync-copy': copyText(shareLink(), t); break;
       case 'sync-copy-code': copyText(codeStr(), t); break;
       case 'when-toggle': whenOpen = !whenOpen; actHM = null; actTouched = false; renderAct(); break;
