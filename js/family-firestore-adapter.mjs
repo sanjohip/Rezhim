@@ -2,6 +2,7 @@
 // or production connection is performed by this module. Gate stays closed pending
 // authorized project/Auth/Rules verification and emulator/two-account tests.
 import {encodeBundle,decodeBundle,MAX_BUNDLE_BYTES} from './family-bundle.mjs';
+import {GOOGLE_PROVIDER,verifiedFamilyProvider} from './family-auth-claims.mjs';
 const MANAGEMENT_GATE=true; // V9 release candidate; publish only after matching owner-management Rules are approved and verified.
 const PRODUCTION_GATE=Object.freeze({enabled:true,projectId:'rezhim-fb679',origin:'https://sanjohip.github.io',path:'/Rezhim/'});
 const gateAvailable=()=>PRODUCTION_GATE.enabled===true&&globalThis.location?.origin===PRODUCTION_GATE.origin&&(location.pathname===PRODUCTION_GATE.path||location.pathname===PRODUCTION_GATE.path+'index.html');
@@ -43,8 +44,8 @@ function makeAdapter({sdk,auth,db,projectId,allowSleep=true,managementEnabled=fa
  const at=(...segments)=>sdk.doc(db,...segments);
  const getData=s=>s?.exists?.()?s.data():null;
  async function tokenUid(){const user=auth.currentUser;need(user&&uidOk(user.uid),'sign-in-required');
-  const token=await sdk.getIdTokenResult(user,true),c=token?.claims;need(c?.sub===user.uid&&c?.email_verified===true&&c?.firebase?.sign_in_provider==='google.com'&&c?.aud===projectId&&c?.iss==='https://securetoken.google.com/'+projectId,'verified-google-required');need(auth.currentUser?.uid===user.uid,'account-changed');return user.uid}
- async function verifiedIdentity(){const uid=await tokenUid(),m=getData(await sdk.getDocFromServer(at('familyMemberships',uid)));need(m&&familyOk(m.familyId),'not-a-member');const f=getData(await sdk.getDocFromServer(at('familiesV1',m.familyId)));const result=checkMembership(uid,m,f);need(auth.currentUser?.uid===uid,'account-changed');return result}
+  const token=await sdk.getIdTokenResult(user,true),c=token?.claims,provider=verifiedFamilyProvider(c,user.uid,projectId);need(provider,'verified-google-required');need(auth.currentUser?.uid===user.uid,'account-changed');return {uid:user.uid,provider}}
+ async function verifiedIdentity(){const {uid,provider}=await tokenUid(),m=getData(await sdk.getDocFromServer(at('familyMemberships',uid)));need(keys(m,['familyId','role','enabled'])&&familyOk(m.familyId)&&m.enabled===true&&['owner','member'].includes(m.role),'not-a-member');need(m.role==='member'||m.role==='owner'&&provider===GOOGLE_PROVIDER,'owner-google-required');const f=getData(await sdk.getDocFromServer(at('familiesV1',m.familyId)));const result=checkMembership(uid,m,f);need(auth.currentUser?.uid===uid,'account-changed');return result}
  async function recheck(expected){const identity=await verifiedIdentity();need(sameIdentity(identity,expected),'account-or-family-changed');return identity}
  const refs=fid=>({state:at('familiesV1',fid,'state','current'),family:at('familiesV1',fid)});
  async function read(identity){const id=await recheck(identity),raw=getData(await sdk.getDocFromServer(refs(id.familyId).state));need(auth.currentUser?.uid===id.uid,'account-changed');const result=raw===null?{revision:0,bundle:null}:await validateEnvelope(raw);need(auth.currentUser?.uid===id.uid,'account-changed');noSleep(result.bundle);return result}

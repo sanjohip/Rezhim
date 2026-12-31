@@ -82,5 +82,5 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-routine-ac
 });
 const activity=createActivityController({storage:editorStorage,onChange:()=>window.rezhimMealRefresh?.(),onMeal:row=>openMeal(row.id,row.kind==='actual'?'actual':'plan')});
 function analytics(context){const host=$('weeklyAnalytics');if(!host)return;const d=foodData();mountWeeklyAnalytics(host,{...context,entries:d.entries,foods:d.foods})}
-const notice=$('jointJournalNotice');if(notice)mountFamilySync(notice);
+const notice=$('jointJournalNotice');if(notice){const family=mountFamilySync(notice);if(family.emailCallback)showFamilySettings()}
 window.rezhimMealHooks={timeline,settings,analytics};window.rezhimMealRefresh?.();settings();

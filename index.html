@@ -2,6 +2,7 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Распорядок</title>
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -11,7 +12,6 @@
 <meta name="theme-color" content="#26335F">
 <link rel="apple-touch-icon" href="icon.png">
 <link rel="icon" href="icon.png">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600&family=Rubik:wght@500;600&display=swap">
 <style>
 /* Layout: one narrow phone column. A state-coloured card on top (amber while awake, dusk blue while asleep),
    one big action button, then the day as a list of segments; settings sit on a second tab. */
@@ -34,8 +34,8 @@
   --act-sleep-fg: #FFFFFF;
   --act-wake: #F2B33D;
   --act-wake-fg: #2B1F03;
-  --f-body: 'Onest', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-  --f-num: 'Rubik', 'Onest', system-ui, sans-serif;
+  --f-body: -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", Roboto, Arial, sans-serif;
+  --f-num: var(--f-body);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
