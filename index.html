@@ -251,6 +251,7 @@ body { margin: 0; }
     </div>
   </header>
 
+  <section id="familyQuickStatus" class="family-sync-card" aria-label="Синхронизация двух телефонов" style="margin:8px 12px"></section>
   <div id="sleepIntegrityBanner" class="notice" role="alert" hidden><strong>Архив сна требует восстановления.</strong> Запись сна временно заблокирована, исходные данные не изменены. <button class="btn" data-act="tab" data-v="set">Открыть защиту архива</button></div>
   <main id="todayView" class="wrap" style="max-width:none">
     <div class="notice" id="notice">
@@ -290,8 +291,8 @@ body { margin: 0; }
     </div>
     <section class="card meal-schedule-card" id="mealScheduleCard" aria-label="Время питания"><div class="card-h"><h2>Время питания</h2></div><div id="mealScheduleBody"></div></section>
     <section class="card" id="jointJournalNotice" aria-label="Совместный дневник"></section>
-    <section class="card" id="syncCard" aria-label="Общий день на двоих">
-      <div class="card-h"><h2>Общий день на двоих</h2></div>
+    <section class="card" id="syncCard" aria-label="Резервная копия старого архива сна">
+      <div class="card-h"><h2>Резервная копия старого архива сна</h2></div>
       <div id="syncBody" style="padding-bottom:10px"></div>
     </section>
     <section class="card" id="remCard" aria-label="Напоминание «скоро спать»">
@@ -1013,7 +1014,7 @@ body { margin: 0; }
     if (!SY.cfg) { c.hidden = true; return; }
     c.hidden = false;
     c.className = 'syncchip ' + st;
-    c.textContent = st === 'paused' ? 'Сон: синхронизация приостановлена' : st === 'ok' ? 'Общий день: синхронизировано' : st === 'offline' ? 'Нет связи, отправим позже' : st === 'error' ? 'Нет доступа к базе' : 'Подключаемся…';
+    c.textContent = st === 'paused' ? 'Старый архив сна: только восстановление' : st === 'ok' ? 'Общий день: синхронизировано' : st === 'offline' ? 'Нет связи, отправим позже' : st === 'error' ? 'Нет доступа к базе' : 'Подключаемся…';
   }
   function flush() { /* No legacy writes in safe recovery mode. */ }
   function handleRemote(data) { /* Never apply unsolicited snapshots. */ }
