@@ -2,6 +2,8 @@ import {hasPersonalWriteLock} from './personal-write-guard.mjs';
 import {productionFamilyAdapterStatus} from './family-firestore-adapter.mjs';
 import {authOnboardingStatus,createProductionAuthOnboarding} from './family-auth-onboarding.mjs';
 import {createFamilySyncController} from './family-sync-controller.mjs';
+import {ANONYMOUS_PROVIDER} from './family-auth-claims.mjs';
+import {parseInvitation} from './family-invite.mjs';
 const PHASES={'blocked':'Пока отключено','signed-out':'Вход требуется','checking':'Проверяем доступ','signed-in':'Вход подтверждён','preview':'Предпросмотр объединения','synced':'Синхронизировано','pending':'Ожидает отправки','pending-other-family':'Отправка другой учётной записи','conflict':'Нужна сверка','error':'Не удалось завершить'};
 const labels={foods:'Продукты',introduced:'Введено продуктов',meals:'Приёмы пищи',observations:'Наблюдения',introductions:'Ввод продуктов',favorites:'Избранное',shoppingWeeks:'Недели покупок',schedule:'Шаблоны питания',activities:'Семейные дела'};
 function download(payload,filename){const blob=new Blob([JSON.stringify(payload,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
@@ -10,38 +12,47 @@ export function mountFamilySync(host,{controller=null,status=productionFamilyAda
  const doc=host.ownerDocument,el=(tag,cls,text)=>{const x=doc.createElement(tag);if(cls)x.className=cls;if(text!==undefined)x.textContent=String(text);return x};
  const button=(label,fn,cls='btn')=>{const b=el('button',cls,label);b.type='button';b.addEventListener('click',fn);return b};
  const actions=()=>el('div','family-sync-actions');
- if(!controller&&!onboarding&&authOnboardingStatus().enabled)onboarding=createProductionAuthOnboarding({onChange:v=>{if(!v.profile){if(controller)controller=null;ownCode=null;targetUid='';grantConfirmed=false;revokeConfirmed=false}render()}});
+ if(!controller&&!onboarding&&authOnboardingStatus().enabled)onboarding=createProductionAuthOnboarding({onChange:v=>{if(!v.profile){if(controller)controller=null;ownCode=null;ownerInviteCode=null;inviteConfirmed=false;targetUid='';grantConfirmed=false;revokeConfirmed=false}render()}});
  const arrivedByEmail=!!onboarding?.view()?.emailCallback;
- let ownCode=null,targetUid='',grantConfirmed=false,revokeConfirmed=false,rememberLogin=!!onboarding?.view()?.rememberPreferred,attaching=false,backupConfirmed=false,tabsConfirmed=false,discardConfirmed=false,retryConfirmed=false,retryBackup=false,localError='',emailDraft='',otherEmail=false;
+ let ownCode=null,ownerInviteCode=null,inviteConfirmed=false,targetUid='',grantConfirmed=false,revokeConfirmed=false,rememberLogin=!!onboarding?.view()?.rememberPreferred,attaching=false,backupConfirmed=false,tabsConfirmed=false,discardConfirmed=false,retryConfirmed=false,retryBackup=false,localError='',emailDraft='',otherEmail=false;
  const run=fn=>async()=>{localError='';try{await fn()}catch(err){localError=err?.code==='not-a-member'||err?.code==='permission-denied'?'Семейный доступ ещё не предоставлен. Вход подтверждён, записи не отправлены.':'Не удалось выполнить действие. Проверьте резервные копии и состояние доступа.'}render()};
  async function attachController(){if(attaching)return;attaching=true;try{const a=await onboarding.connectFamily(),candidate=createFamilySyncController({adapter:a,storage,onChange:()=>render(),onDataApplied});controller=candidate;await candidate.connect();if(controller===candidate&&!candidate.view().role)controller=null;}finally{attaching=false;render()}}
  function details(title,value){const d=el('details','family-sync-version'),s=el('summary','',title),p=el('pre','family-sync-record');p.textContent=value===undefined?'Запись отсутствует':JSON.stringify(value,null,2);d.append(s,p);return d}
  function render(){
   const av=onboarding?.view(),view=controller?controller.view():{phase:av?'signed-out':'blocked',reason:av?(av.reason||'Войдите своей учётной записью, затем проверьте доступ.'):status.reason,busy:!!av?.busy};
-  if(controller&&!view.role){ownCode=null;targetUid='';grantConfirmed=false;revokeConfirmed=false;backupConfirmed=false;tabsConfirmed=false;discardConfirmed=false;retryConfirmed=false;retryBackup=false}
+  const anonymousSession=av?.profile?.method===ANONYMOUS_PROVIDER;
+  const confirmExit=()=>!anonymousSession||(typeof globalThis.confirm==='function'&&globalThis.confirm('Если выйти, одноразовый код не сработает снова. Для нового входа потребуется новый код владельца. Локальные записи сохранятся. Выйти?'));
+  if(controller&&!view.role){ownCode=null;ownerInviteCode=null;inviteConfirmed=false;targetUid='';grantConfirmed=false;revokeConfirmed=false;backupConfirmed=false;tabsConfirmed=false;discardConfirmed=false;retryConfirmed=false;retryBackup=false}
+  if(!view.management||view.management.occupied||view.management.invite?.status!=='open'||view.management.invite?.expiresAt<=Date.now())ownerInviteCode=null;
   const card=el('section','family-sync-card'),head=el('div','family-sync-title');head.append(el('div','family-sync-kicker','ЛИЧНЫЙ ДОСТУП'),el('h2','', 'Совместный дневник'),el('span','family-sync-status',controller?PHASES[view.phase]||'Проверка':av?({setup:'Вход доступен',loading:'Подготовка входа',ready:'Готово к входу',checking:'Проверяем вход','awaiting-membership':'Ожидает доступа','retry-auth':'Проверка входа нужна','email-sent':'Ссылка отправлена','email-confirm':'Подтвердите вход'}[av.phase]||'Проверка'):PHASES[view.phase]||'Проверка'));card.append(head);
   card.append(el('p','family-sync-note',view.reason||'Локальные записи сохраняются. Общая версия обновляется после подтверждённой сверки.'),el('p','family-sync-note','Питание, введение продуктов, наблюдения, меню и семейные дела. Прежняя синхронизация сна работает отдельно и не входит в семейный дневник питания.'));
   if(localError){const e=el('p','family-sync-warning',localError);e.setAttribute('role','alert');card.append(e)}
   if(!controller){
    const block=el('div','family-sync-preview');
-   block.append(el('h3','','Вход в личный дневник'),el('ol','family-sync-steps'));
-   for(const t of ['Владелец входит через Google. Второй родитель может войти через Google или по ссылке на свою почту.','Второй родитель лично передаёт свой код подключения владельцу. Только владелец подтверждает доступ.','После проверки доступа можно сравнить локальный и общий дневники, скачать резервные копии и подтвердить объединение.'])block.lastChild.append(el('li','',t));
+   block.append(el('h3','','Вход в личный дневник'),el('p','family-sync-note','Второй родитель может подключиться по коду без почты. Владелец входит через Google. Дневник переносится только после отдельного подтверждения.'));
    if(!av)block.append(el('p','family-sync-warning','Сейчас вход и приглашения недоступны: серверные настройки ещё проверяются. Данные не отправляются.'));
    else {
-    block.append(el('p','family-sync-warning',av.dataEnabled?'Проверьте семейный доступ. Дневник не загружается до подтверждения членства и отдельного нажатия «Сравнить записи».':!hasPersonalWriteLock()?'Этот браузер не поддерживает безопасную блокировку синхронизации. Локальный дневник доступен; для совместного пользования откройте современный Safari или Chrome.':'Доступен только вход: записи не отправляются и не загружаются. Для доступа к семейному дневнику дождитесь подтверждения владельца.'));
-    const a=actions();
+    block.append(el('p','family-sync-warning',av.dataEnabled?'Доступ и перенос записей — отдельные действия.':!hasPersonalWriteLock()?'Этот браузер не поддерживает безопасную блокировку синхронизации. Локальный дневник доступен; для совместного пользования откройте современный Safari или Chrome.':'Доступен только вход: записи не отправляются и не загружаются. Для доступа к семейному дневнику дождитесь подтверждения владельца.'));
+    const a=actions();let updatePairingButton=()=>{};
     const rememberCheck=(on,checked)=>{const label=el('label','family-sync-check'),c=el('input');c.type='checkbox';c.checked=checked;c.disabled=av.busy;c.addEventListener('change',()=>on(c.checked));label.append(c,el('span','','Запомнить вход на этом личном устройстве'));block.append(label)};
     const emailField=caption=>{const label=el('label','family-sync-code-field'),input=el('input');input.type='email';input.className='family-sync-code-input';input.autocomplete='email';input.setAttribute('autocapitalize','none');input.spellcheck=false;input.maxLength=254;input.value=emailDraft;input.disabled=av.busy;input.setAttribute('aria-label',caption);input.addEventListener('input',()=>emailDraft=input.value);label.append(el('span','',caption),input);block.append(label);return input};
     if(av.phase==='setup'){
-     rememberCheck(value=>rememberLogin=value,rememberLogin);
+     rememberCheck(value=>{rememberLogin=value;updatePairingButton()},rememberLogin);
      if(av.emailCallbackReady)block.append(el('p','family-sync-note','Вы открыли ссылку для входа. На следующем шаге подтвердите свою почту.'));
      a.append(button('Подготовить вход',run(()=>onboarding.prepare({remember:rememberLogin})),'btn primary'));
     }
     if(av.persistenceNote){
      block.append(el('p','family-sync-note',av.persistenceNote),el('p','family-sync-note','Открывайте приложение в том же браузере, в котором вошли. Safari и приложение на экране «Домой» могут хранить разные сеансы; приватный режим, очистка данных и окончание сессии потребуют нового входа.'));
-     if(['ready','email-sent','email-confirm','awaiting-membership'].includes(av.phase))rememberCheck(value=>{void run(()=>onboarding.setRemember(value))()},av.remembered);
+     if(['ready','email-sent','email-confirm','awaiting-membership'].includes(av.phase)&&(!anonymousSession||!av.remembered))rememberCheck(value=>{void run(()=>onboarding.setRemember(value))()},av.remembered);
     }
-    if(av.phase==='retry-auth')a.append(button('Проверить вход снова',run(()=>onboarding.retryAuth()),'btn primary'),button('Выйти',run(()=>onboarding.signOut())));
+    if(av.phase==='retry-auth')a.append(button('Проверить вход снова',run(()=>onboarding.retryAuth()),'btn primary'),button('Выйти',run(()=>{if(confirmExit())return onboarding.signOut()})));
+    if(av.dataEnabled&&typeof onboarding.redeemInvitation==='function'&&((!av.emailCallbackReady&&['setup','ready','email-sent'].includes(av.phase)&&!av.profile)||anonymousSession&&av.phase==='awaiting-membership')){
+     const pairing=el('div','family-sync-pairing'),field=el('label','family-sync-code-field'),input=el('input');pairing.append(el('h3','','Подключение без почты'),el('p','family-sync-note','Вставьте код владельца целиком в этом приложении, открытом с нужной иконки. Отметьте запоминание входа на личном телефоне. Код одноразовый.'));
+     input.type='password';input.className='family-sync-code-input';input.autocomplete='off';input.setAttribute('autocapitalize','none');input.spellcheck=false;input.maxLength=150;input.setAttribute('aria-label','Одноразовый код подключения');input.disabled=av.busy;
+     field.append(el('span','','Одноразовый код подключения'),input);pairing.append(field);
+     const connect=button('Подключить этот телефон по коду',run(async()=>{if(!parseInvitation(input.value)||!(av.phase==='setup'?rememberLogin:av.remembered))return;const code=input.value.trim();input.value='';if(av.phase==='setup')await onboarding.prepare({remember:true});if(!onboarding.view().remembered){localError='Постоянное хранение входа не подтверждено. Код не использован.';return}const result=await onboarding.redeemInvitation(code);if(result.pairingConfirmed)await attachController()}),'btn primary');
+     updatePairingButton=()=>{connect.disabled=!parseInvitation(input.value)||av.busy||!(av.phase==='setup'?rememberLogin:av.remembered)};updatePairingButton();input.addEventListener('input',updatePairingButton);pairing.append(connect);block.append(pairing);
+    }
     if(['ready','email-sent'].includes(av.phase)){
      a.append(button('Войти через Google',run(()=>onboarding.signIn()),'btn'));
      const input=emailField('Ваша электронная почта');
@@ -61,11 +72,12 @@ export function mountFamilySync(host,{controller=null,status=productionFamilyAda
      a.append(button('Отменить и запросить новую ссылку',()=>{emailDraft='';otherEmail=false;onboarding.cancelEmail();render()}));
     }
     if(av.profile){
-     block.append(el('p','family-sync-note','Учётная запись: '+av.profile.email+' · ID: '+av.profile.uid));
-     a.append(button(ownCode?'Скрыть код подключения':'Показать мой код подключения',run(async()=>{ownCode=ownCode?null:await onboarding.ownConnectionCode()})));
-     if(ownCode){const box=el('div','family-sync-preview'),code=el('input');code.type='text';code.className='family-sync-code-input';code.readOnly=true;code.value=ownCode;code.setAttribute('aria-label','Ваш код подключения');box.append(el('p','family-sync-note','Передайте этот код лично владельцу дневника. Сам код не предоставляет доступ.'),code,button('Копировать код',()=>{code.select();if(navigator.clipboard?.writeText)void navigator.clipboard.writeText(code.value).catch(()=>{})}));block.append(box)}
+     block.append(el('p','family-sync-note',anonymousSession?'Подключение: этот телефон.':'Учётная запись: '+av.profile.email+' · ID: '+av.profile.uid));
+     if(!anonymousSession)a.append(button(ownCode?'Скрыть код подключения':'Показать мой код подключения',run(async()=>{ownCode=ownCode?null:await onboarding.ownConnectionCode()})));
+     if(ownCode&&!anonymousSession){const box=el('div','family-sync-preview'),code=el('input');code.type='text';code.className='family-sync-code-input';code.readOnly=true;code.value=ownCode;code.setAttribute('aria-label','Ваш код подключения');box.append(el('p','family-sync-note','Передайте этот код лично владельцу дневника. Сам код не предоставляет доступ.'),code,button('Копировать код',()=>{code.select();if(navigator.clipboard?.writeText)void navigator.clipboard.writeText(code.value).catch(()=>{})}));block.append(box)}
      if(av.dataEnabled)a.append(button('Проверить семейный доступ',run(attachController),'btn primary'));
-     a.append(button('Выйти',run(()=>onboarding.signOut())));
+     if(anonymousSession)block.append(el('p','family-sync-note','Этот вход связан с сохранённой сессией телефона. После выхода или очистки данных попросите владельца выдать новый код.'));
+     a.append(button('Выйти',run(()=>{if(confirmExit())return onboarding.signOut()})));
     }
     block.append(a);if(av.busy||attaching)for(const b of block.querySelectorAll('button'))b.disabled=true;
    }
@@ -76,14 +88,41 @@ export function mountFamilySync(host,{controller=null,status=productionFamilyAda
   else if(view.role){
    if(!view.pending){
     mainActions.append(button('Сравнить записи',run(()=>{backupConfirmed=false;tabsConfirmed=false;return controller.prepare()}),'btn primary'))}
-   mainActions.append(button('Выйти',run(async()=>{await controller.signOut();controller=null;ownCode=null;targetUid='';grantConfirmed=false;revokeConfirmed=false;retryConfirmed=false;retryBackup=false})))
+   mainActions.append(button('Выйти',run(async()=>{if(!confirmExit())return;await controller.signOut();controller=null;ownCode=null;targetUid='';grantConfirmed=false;revokeConfirmed=false;retryConfirmed=false;retryBackup=false})))
   }
   if(view.role)card.append(el('p','family-sync-note',view.role==='owner'?'Семейный доступ подтверждён: владелец.':'Семейный доступ подтверждён: второй родитель.'));
+  if(view.role==='member'&&anonymousSession)card.append(el('p','family-sync-note',av?.remembered?'Вход сохранён на этом телефоне.':'Вход действует до закрытия страницы; постоянное хранение не подтверждено.'),el('p','family-sync-note','После выхода или очистки данных потребуется новый код владельца.'));
   if(view.syncedRevision!==null)card.append(el('p','family-sync-note','Последняя подтверждённая версия: '+view.syncedRevision+'.'));
   card.append(mainActions);
-  if(view.management){const m=view.management,sec=el('section','family-sync-preview');sec.append(el('h3','','Управление доступом'),el('p','family-sync-note','Только владелец может предоставить или отозвать доступ одного второго родителя. Получатель должен сам войти через Google или по ссылке на свою подтверждённую почту и лично передать вам свой код подключения. Нет публичного доступа к дневнику и поиска людей.'));if(m.error)sec.append(el('p','family-sync-warning',m.error));const refresh=button(m.loaded?'Обновить статус':'Проверить текущий доступ',run(()=>{grantConfirmed=false;revokeConfirmed=false;return controller.refreshManagement()}));sec.append(refresh);
-   if(m.loaded&&!m.occupied){sec.append(el('p','family-sync-note','Сейчас доступ только у владельца.'));const field=el('label','family-sync-code-field'),input=el('input');input.type='text';input.className='family-sync-code-input';input.autocomplete='off';input.spellcheck=false;input.maxLength=128;input.value=targetUid;input.setAttribute('aria-label','Точный код второго родителя');field.append(el('span','','Точный код второго родителя'),input);sec.append(field);const l=el('label','family-sync-check'),c=el('input');c.type='checkbox';c.checked=grantConfirmed;l.append(c,el('span','','Проверил код и подтверждаю, что именно этот человек получит доступ к семейному дневнику, включая записи ребёнка.'));sec.append(l);const valid=()=>/^[A-Za-z0-9_-]{1,128}$/.test(targetUid)&&grantConfirmed,add=button('Предоставить доступ',run(async()=>{const code=targetUid;await controller.attachParent({targetUid:code,confirmed:grantConfirmed});grantConfirmed=false;targetUid=''}),'btn primary');input.addEventListener('input',()=>{targetUid=input.value;grantConfirmed=false;c.checked=false;add.disabled=!valid()});c.addEventListener('change',()=>{grantConfirmed=c.checked;add.disabled=!valid()});add.disabled=!valid();sec.append(add)
-   }else if(m.loaded&&m.occupied){sec.append(el('p','family-sync-note','Второй родитель подключён · '+m.maskedMember));const l=el('label','family-sync-check'),c=el('input');c.type='checkbox';c.checked=revokeConfirmed;l.append(c,el('span','','Подтверждаю отключение доступа второго родителя. Уже скачанные или локальные копии на его устройстве не будут удалены.'));const revoke=button('Отозвать доступ',run(async()=>{await controller.revokeParent({confirmed:revokeConfirmed});revokeConfirmed=false}));c.addEventListener('change',()=>{revokeConfirmed=c.checked;revoke.disabled=!revokeConfirmed});revoke.disabled=!revokeConfirmed;sec.append(l,revoke)}card.append(sec)
+  if(view.management){
+   const m=view.management,sec=el('section','family-sync-preview');
+   sec.append(el('h3','','Управление доступом'),el('p','family-sync-note','Только владелец может предоставить или отозвать доступ одного второго родителя. Одноразовый код передавайте лично; посторонним дневник недоступен.'));
+   if(m.error)sec.append(el('p','family-sync-warning',m.error));
+   const refresh=button(m.loaded?'Обновить статус':'Проверить текущий доступ',run(()=>{grantConfirmed=false;revokeConfirmed=false;inviteConfirmed=false;ownerInviteCode=null;return controller.refreshManagement()}));sec.append(refresh);
+   if(m.loaded&&!m.occupied){
+    sec.append(el('p','family-sync-note','Сейчас доступ только у владельца.'));
+    if(m.invitesEnabled&&m.invite){
+     const inviteSection=el('div','family-sync-preview'),live=m.invite.status==='open'&&m.invite.expiresAt>Date.now();
+     inviteSection.append(el('h4','','Подключить по одноразовому коду'),el('p','family-sync-note','Код действует около 10 минут и может подключить только один телефон. Новый код отменяет предыдущий.'));
+     if(live)inviteSection.append(el('p','family-sync-note','Приглашение действует до '+new Date(m.invite.expiresAt).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'})+'. Если код уже создан, но не виден, можно создать новый.'));
+     else if(m.invite.status!=='none')inviteSection.append(el('p','family-sync-note','Старое приглашение больше не действует.'));
+     const label=el('label','family-sync-check'),check=el('input');check.type='checkbox';check.checked=inviteConfirmed;label.append(check,el('span','','Подтверждаю передачу одноразового кода только второму родителю; этот телефон получит доступ к записям ребёнка.'));inviteSection.append(label);
+     const create=button(live?'Создать новый код':'Создать код подключения',run(async()=>{ownerInviteCode=null;const result=await controller.issueInvite({confirmed:inviteConfirmed});inviteConfirmed=false;ownerInviteCode=result.code||null}),'btn primary');create.disabled=!inviteConfirmed;check.addEventListener('change',()=>{inviteConfirmed=check.checked;create.disabled=!inviteConfirmed});inviteSection.append(create);
+     if(live)inviteSection.append(button('Отменить код',run(async()=>{ownerInviteCode=null;inviteConfirmed=false;await controller.cancelInvite({confirmed:true})})));
+     if(live&&ownerInviteCode){const field=el('input');field.type='text';field.className='family-sync-code-input';field.readOnly=true;field.autocomplete='off';field.value=ownerInviteCode;field.setAttribute('aria-label','Ваш одноразовый код приглашения');const copyNote=el('p','family-sync-note','');copyNote.setAttribute('role','status');const copy=button('Копировать код',async()=>{if(m.invite.expiresAt<=Date.now()){ownerInviteCode=null;render();return}field.select();try{if(!navigator.clipboard?.writeText)throw Error('clipboard');await navigator.clipboard.writeText(field.value);copy.textContent='Код скопирован';copyNote.textContent='Передайте код лично второму родителю.'}catch{copyNote.textContent='Не удалось скопировать автоматически. Нажмите и удерживайте код, затем выберите «Копировать».'}});inviteSection.append(el('p','family-sync-note','Скопируйте этот код и отправьте жене лично. Он не сохраняется в браузере после закрытия или обновления.'),field,copy,copyNote)}
+     sec.append(inviteSection);
+    }
+    if(!m.invitesEnabled||m.invite&&!(m.invite.status==='open'&&m.invite.expiresAt>Date.now())){
+     const legacy=el('details','family-sync-version'),summary=el('summary','','Другой способ: Google или почта');legacy.open=!m.invitesEnabled;legacy.append(summary,el('p','family-sync-note','Второй родитель входит своей подтверждённой учётной записью, затем лично передаёт вам свой код подключения.'));
+     const field=el('label','family-sync-code-field'),input=el('input');input.type='text';input.className='family-sync-code-input';input.autocomplete='off';input.spellcheck=false;input.maxLength=128;input.value=targetUid;input.setAttribute('aria-label','Точный код второго родителя');field.append(el('span','','Точный код второго родителя'),input);legacy.append(field);
+     const label=el('label','family-sync-check'),check=el('input');check.type='checkbox';check.checked=grantConfirmed;label.append(check,el('span','','Проверил код и подтверждаю, что именно этот человек получит доступ к семейному дневнику, включая записи ребёнка.'));legacy.append(label);
+     const valid=()=>/^[A-Za-z0-9_-]{1,128}$/.test(targetUid)&&grantConfirmed,add=button('Предоставить доступ',run(async()=>{const code=targetUid;await controller.attachParent({targetUid:code,confirmed:grantConfirmed});grantConfirmed=false;targetUid=''}),'btn primary');input.addEventListener('input',()=>{targetUid=input.value;grantConfirmed=false;check.checked=false;add.disabled=!valid()});check.addEventListener('change',()=>{grantConfirmed=check.checked;add.disabled=!valid()});add.disabled=!valid();legacy.append(add);sec.append(legacy)
+    }
+   }else if(m.loaded&&m.occupied){
+    sec.append(el('p','family-sync-note','Второй родитель подключён · '+m.maskedMember),el('p','family-sync-note','Если старый телефон потерял вход или нужно подключить другой, сначала явно отзовите прежний доступ, затем создайте новый код.'));
+    const l=el('label','family-sync-check'),c=el('input');c.type='checkbox';c.checked=revokeConfirmed;l.append(c,el('span','','Подтверждаю отключение доступа второго родителя. Уже скачанные или локальные копии на его устройстве не будут удалены.'));const revoke=button('Отозвать доступ',run(async()=>{ownerInviteCode=null;await controller.revokeParent({confirmed:revokeConfirmed});revokeConfirmed=false}));c.addEventListener('change',()=>{revokeConfirmed=c.checked;revoke.disabled=!revokeConfirmed});revoke.disabled=!revokeConfirmed;sec.append(l,revoke)
+   }
+   card.append(sec)
   }
   if(view.pending){const section=el('div','family-sync-preview');section.append(el('h3','','Ожидающая отправка'));
    if(!view.pending.sameFamily)section.append(el('p','family-sync-warning','Доступ к этой ожидающей отправке не подтверждён. Она сохранена на устройстве, но не будет показана или повторена.'));

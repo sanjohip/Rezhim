@@ -239,6 +239,7 @@ body { margin: 0; }
     </div>
   </header>
 
+  <div id="sleepIntegrityBanner" class="notice" role="alert" hidden><strong>Архив сна требует восстановления.</strong> Запись сна временно заблокирована, исходные данные не изменены. <button class="btn" data-act="tab" data-v="set">Открыть защиту архива</button></div>
   <main id="todayView" class="wrap" style="max-width:none">
     <div class="notice" id="notice">
       <span>Сейчас стоят примерные значения. Задайте свой режим.</span>
@@ -287,7 +288,7 @@ body { margin: 0; }
     </section>
   </section>
   <section id="arcView" class="wrap" style="max-width:none" hidden>
-    <p class="set-note">Дни за последние две недели. День попадает сюда, когда утром вы нажимаете «Проснулся — новый день». Нажмите на день, чтобы увидеть подробности.</p>
+    <p class="set-note">Все сохранённые на этом устройстве дни. День попадает сюда, когда утром вы нажимаете «Проснулся — новый день». Нажмите на день, чтобы увидеть подробности.</p>
     <section id="weeklyAnalytics" aria-label="Аналитика недели"></section>
     <div class="avg" id="arcAvg" hidden></div>
     <div class="axis" id="arcAxis" hidden></div>
@@ -343,7 +344,7 @@ body { margin: 0; }
   var AR = [];
   var SY = { cfg: null, dev: null, status: 'wait', dirty: false, inflight: false, es: null, lastRemoteRev: 0, seeded: false, offTimer: null, rev: 0 };
   var SYNC_KEY = 'rezhim-malysha-sync-v1';
-  var SLEEP_RECOVERY_KEY = 'rezhim-sleep-recovery-v1', recoveryCandidate = null, recoverySource = '', recoveryDownloaded = false, recoveryRaw = null, sleepStorageWarning = '', sleepRawBaseline = null;
+  var SLEEP_RECOVERY_KEY = 'rezhim-sleep-recovery-v1', recoveryCandidate = null, recoverySource = '', recoveryDownloaded = false, recoveryRaw = null, sleepStorageWarning = '', sleepRawBaseline = null, sleepBlocked = false;
   // Emergency safety mode: legacy remote transport is read-only and manual.
   var pendingRender = false;
   var whenOpen = false, actHM = null, missedOpen = false, flashTimer = null, remTimer = null;
@@ -373,39 +374,36 @@ body { margin: 0; }
   }
 
   /* ---------- storage ---------- */
-  function ingest(o) {
-    if (!o) return;
-    if (o.S && Array.isArray(o.S.win) && o.S.win.length >= 2 && o.S.win.length <= 5) {
-      var win = o.S.win.map(Number).filter(function (n) { return n >= 5; });
-      if (win.length === o.S.win.length) {
-        S.win = win;
-        S.nap = (Array.isArray(o.S.nap) ? o.S.nap : []).map(Number).filter(function (n) { return n >= 5; }).slice(0, win.length - 1);
-        while (S.nap.length < win.length - 1) S.nap.push(90);
-        S.custom = !!o.S.custom;
-      }
-    }
-    if (o.S && o.S.remind && typeof o.S.remind === 'object') {
-      var rr = o.S.remind;
-      S.remind = { on: !!rr.on, lead: Math.min(60, Math.max(5, Math.round(+rr.lead || 15))), name: String(rr.name || '').slice(0, 20) };
-    }
-    if (o.ST && Array.isArray(o.ST.events)) {
-      ST = { events: o.ST.events.map(Number).filter(Number.isFinite), over: (o.ST.over && typeof o.ST.over === 'object') ? o.ST.over : {}, nw: cleanNw(o.ST.nw), qw: cleanNw(o.ST.qw), nl: cleanNl(o.ST.nl) };
-    }
-    if (Array.isArray(o.AR)) {
-      AR = o.AR.filter(function (e) { return e && Array.isArray(e.ev) && e.ev.length >= 2 && Array.isArray(e.win) && Array.isArray(e.nap); }).map(function (e) { e.nw = cleanNw(e.nw); e.qw = cleanNw(e.qw); return e; });
-      pruneAR();
-    }
+  // Validate the entire stored snapshot before assigning any state. Only documented legacy
+  // optional fields may be absent; no filtering/truncation/coercion of malformed entries.
+  function validateSleepStored(o) {
+    function object(x){return !!x&&typeof x==='object'&&!Array.isArray(x);}
+    function time(x){return Number.isFinite(x)&&x>0&&x<=8640000000000000;}
+    function times(a,max){return Array.isArray(a)&&a.length<=max&&a.every(function(x,i){return time(x)&&(i===0||x>=a[i-1]);});}
+    function config(x){return object(x)&&Array.isArray(x.win)&&x.win.length>=2&&x.win.length<=5&&Array.isArray(x.nap)&&x.nap.length===x.win.length-1&&x.win.concat(x.nap).every(function(n){return Number.isFinite(n)&&n>=5&&n<=1440;});}
+    function over(x){return x===undefined||object(x)&&Object.keys(x).every(function(k){return /^\d+$/.test(k)&&+k<=9&&Number.isFinite(x[k])&&Math.abs(x[k])<=1440;});}
+    function marks(x){return (x.nw===undefined||times(x.nw,10000))&&(x.qw===undefined||times(x.qw,10000))&&(x.nl===undefined||Array.isArray(x.nl)&&x.nl.length<=20000&&x.nl.every(function(n){return n==='q'||n==='w';}));}
+    function reminder(x){return x===undefined||object(x)&&typeof x.on==='boolean'&&Number.isFinite(x.lead)&&x.lead>=5&&x.lead<=60&&typeof x.name==='string'&&x.name.length<=20;}
+    if(!object(o)||!config(o.S)||!reminder(o.S.remind)||!(o.S.custom===undefined||typeof o.S.custom==='boolean')||!object(o.ST)||!times(o.ST.events,10)||!over(o.ST.over)||!marks(o.ST)||!Array.isArray(o.AR)||!o.AR.every(function(x){return config(x)&&times(x.ev,10)&&x.ev.length>=2&&(x.nightEnd===undefined||time(x.nightEnd)&&x.nightEnd>=x.ev[x.ev.length-1])&&over(x.over)&&marks(x);})) throw Error('Архив сна повреждён или имеет неизвестный формат. Исходные данные не изменены.');
+    function day(x){var y=Object.assign({},x);if(y.over===undefined)y.over={};if(y.nw===undefined)y.nw=[];if(y.qw===undefined)y.qw=[];if(y.nl===undefined)y.nl=[];return y;}
+    var settings=Object.assign({},o.S);if(settings.custom===undefined)settings.custom=false;if(settings.remind===undefined)settings.remind={on:false,lead:15,name:''};
+    return {S:settings,ST:day(o.ST),AR:o.AR.map(day)};
   }
+  function setSleepBlocked(value,message) {sleepBlocked=value;sleepStorageWarning=message||'';var b=$('sleepIntegrityBanner');if(b)b.hidden=!value;}
+  function ingest(o) {var checked=validateSleepStored(o);S=checked.S;ST=checked.ST;AR=checked.AR;}
   function load() {
-    try { var raw = localStorage.getItem(KEY); sleepRawBaseline=raw; if (raw) ingest(JSON.parse(raw)); } catch (e) { sleepStorageWarning='Не удалось прочитать локальный архив. Не изменяйте записи до восстановления.'; }
+    try { var raw=localStorage.getItem(KEY);sleepRawBaseline=raw;if(raw!==null){ingest(JSON.parse(raw));setSleepBlocked(false,'');}else if(localStorage.getItem(SLEEP_RECOVERY_KEY)!==null){setSleepBlocked(true,'Основная копия отсутствует, но найдена предыдущая. Запись заблокирована до восстановления.');}else setSleepBlocked(false,''); }
+    catch(e){setSleepBlocked(true,'Не удалось прочитать весь локальный архив. Скачайте исходные данные и проверьте резервную копию. Запись заблокирована.');}
   }
   function sleepSnapshot() { return { S: S, ST: ST, AR: AR }; }
   function sleepWriteLock(fn,requireLock) { if(typeof navigator!=='undefined'&&navigator.locks&&typeof navigator.locks.request==='function')return navigator.locks.request('rezhim-legacy-sleep-write-v1',{mode:'exclusive'},fn); if(requireLock){recoveryNotice('Этот браузер не поддерживает безопасное восстановление. Скачайте копию и откройте современный Safari или Chrome.');return false;} return fn(); }
-  function persistLocal() { var next=JSON.stringify(sleepSnapshot());return sleepWriteLock(function(){
-    try { var old=localStorage.getItem(KEY); if(old!==sleepRawBaseline)throw Error('local-changed'); if (old !== next) { if (old) localStorage.setItem(SLEEP_RECOVERY_KEY, old); localStorage.setItem(KEY, next); sleepRawBaseline=next; } sleepStorageWarning = ''; return true; }
-    catch (e) { sleepStorageWarning = 'Не удалось сохранить сон. В Режиме скачайте текущие отметки из памяти перед закрытием.'; var w = $('sleepRecoveryNotice'); if (w) w.textContent = sleepStorageWarning; return false; }
+  function persistLocal() { if(sleepBlocked)return false;var next=JSON.stringify(sleepSnapshot());return sleepWriteLock(function(){
+    if(sleepBlocked)return false;
+    var old=null,oldBackup=null,backupWritten=false;
+    try { old=localStorage.getItem(KEY);if(old!==sleepRawBaseline){setSleepBlocked(true,'Копия сна изменена в другом окне. Скачайте несохранённые отметки, обновите страницу и проверьте архив.');return false;}validateSleepStored(JSON.parse(next));if(old!==next){if(old!==null){oldBackup=localStorage.getItem(SLEEP_RECOVERY_KEY);localStorage.setItem(SLEEP_RECOVERY_KEY,old);backupWritten=true;}localStorage.setItem(KEY,next);if(localStorage.getItem(KEY)!==next)throw Error('save-not-confirmed');sleepRawBaseline=next;}sleepStorageWarning='';return true;}
+    catch(e){if(backupWritten)try{if(localStorage.getItem(SLEEP_RECOVERY_KEY)===old&&localStorage.getItem(KEY)===old){if(oldBackup===null)localStorage.removeItem(SLEEP_RECOVERY_KEY);else localStorage.setItem(SLEEP_RECOVERY_KEY,oldBackup);}}catch(ignore){}setSleepBlocked(true,'Не удалось подтвердить сохранение сна. В Режиме скачайте текущие отметки из памяти перед закрытием. Запись заблокирована.');recoveryNotice(sleepStorageWarning);return false;}
   },false); }
-  function save() { persistLocal(); scheduleReminder(); }
+  function save() { if(!sleepBlocked){persistLocal();scheduleReminder();} }
 
   /* ---------- the schedule ----------
      Segments in order: awake 1, nap 1, awake 2, nap 2, ..., awake N, night.
@@ -902,11 +900,12 @@ body { margin: 0; }
     return Math.max(0, Math.min(100, (h - AX0) / (AX1 - AX0) * 100));
   }
   function renderArchive() {
+    if(sleepBlocked){$('arcAvg').hidden=true;$('arcAxis').hidden=true;$('arcList').innerHTML='<div class="card"><div class="empty">Архив не прочитан полностью. Записи не удалялись; откройте Режим → Защита архива.</div></div>';return;}
     if(window.rezhimMealHooks && window.rezhimMealHooks.analytics) window.rezhimMealHooks.analytics({events:ST.events.slice(),nightWakes:ST.nw.slice(),quickWakes:ST.qw.slice(),archive:AR,nightActive:ST.events.length>=2*S.win.length});
     var list = $('arcList'), avg = $('arcAvg'), axis = $('arcAxis');
     if (!AR.length) {
       avg.hidden = true; axis.hidden = true;
-      list.innerHTML = '<div class="card"><div class="empty">Пока пусто. Первый день появится здесь утром, когда вы нажмёте «Проснулся — новый день» после ночного сна.</div></div>';
+      list.innerHTML = sleepBlocked?'<div class="card"><div class="empty">Архив не прочитан полностью. Записи не удалялись; откройте Режим → Защита архива.</div></div>':'<div class="card"><div class="empty">Пока пусто. Первый день появится здесь утром, когда вы нажмёте «Проснулся — новый день» после ночного сна.</div></div>';
       return;
     }
     var ticks = [6, 12, 18, 22];
@@ -1006,14 +1005,11 @@ body { margin: 0; }
   function handleRemote(data) { /* Never apply unsolicited snapshots. */ }
   function applyRemote(str) { return false; }
   function validSleepRecovery(input) {
-    var o = input && input.format === 'rezhim-sleep-recovery' ? input.data : input && input.sleep ? input.sleep : input;
-    function times(a, max) { return Array.isArray(a) && a.length <= max && a.every(function(x,i){return Number.isFinite(x) && x > 0 && x <= 8640000000000000 && (i===0 || x>=a[i-1]);}); }
-    function cfg(x){return x && Array.isArray(x.win) && x.win.length>=2 && x.win.length<=5 && Array.isArray(x.nap) && x.nap.length===x.win.length-1 && x.win.concat(x.nap).every(function(n){return Number.isFinite(n)&&n>=5&&n<=1440;});}
-    function marks(x){return times(x.nw||[],400)&&times(x.qw||[],400)&&(!x.nl||Array.isArray(x.nl)&&x.nl.length<=400&&x.nl.every(function(n){return n==='q'||n==='w';}));}
-    function over(x){return !x || typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).every(function(k){return /^\d+$/.test(k)&&+k<=9&&Number.isFinite(x[k])&&Math.abs(x[k])<=1440;});}
-    if (!o || !cfg(o.S) || !o.ST || !times(o.ST.events,10) || !marks(o.ST) || !over(o.ST.over) || !Array.isArray(o.AR) || o.AR.length>3660 || !o.AR.every(function(x){return cfg(x)&&times(x.ev,10)&&x.ev.length>=2&&Number.isFinite(x.nightEnd)&&x.nightEnd>=x.ev[x.ev.length-1]&&marks(x)&&over(x.over);})) throw Error('Некорректный архив сна. Ничего не изменено.');
-    // Keep only legacy sleep fields; never import account/config or reminder target.
-    return {S:{win:o.S.win,nap:o.S.nap,custom:!!o.S.custom,remind:S.remind},ST:{events:o.ST.events,over:o.ST.over||{},nw:o.ST.nw||[],qw:o.ST.qw||[],nl:o.ST.nl||[]},AR:o.AR.map(function(x){return {ev:x.ev,win:x.win,nap:x.nap,over:x.over||{},nightEnd:x.nightEnd,nw:x.nw||[],qw:x.qw||[],nl:x.nl||[]};})};
+    var o=input&&input.format==='rezhim-sleep-recovery'?input.data:input&&input.sleep?input.sleep:input;
+    var checked=validateSleepStored(o);
+    // Imported reminder target is never activated; preserve current local setting.
+    checked.S.remind=S.remind;
+    return checked;
   }
   function nonDestructiveRecovery(candidate,current) {
     function prefix(a,b){return a.every(function(x,i){return b[i]===x;});}
@@ -1025,9 +1021,10 @@ body { margin: 0; }
   }
   function recoveryNotice(text){var n=$('sleepRecoveryNotice');if(n)n.textContent=text;}
   function downloadSleepSnapshot(snapshot,name){var text=JSON.stringify({format:'rezhim-sleep-recovery',version:1,data:snapshot},null,2),url=URL.createObjectURL(new Blob([text],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(function(){URL.revokeObjectURL(url);},1000);}
-  function downloadCurrentSleep(){try{var raw=localStorage.getItem(KEY),o=raw?JSON.parse(raw):sleepSnapshot();var cleaned=validSleepRecovery(o);if(o.S&&o.S.remind&&typeof o.S.remind==='object')cleaned.S.remind={on:!!o.S.remind.on,lead:Math.min(60,Math.max(5,Math.round(+o.S.remind.lead||15))),name:String(o.S.remind.name||'').slice(0,20)};downloadSleepSnapshot(cleaned,'сон-локальная-копия.json');recoveryRaw=raw;recoveryDownloaded=true;recoveryNotice('Локальная копия подготовлена. Сохраните файл перед проверкой другой копии.');}catch(e){recoveryNotice(e.message);}}
+  function downloadRawSleep(raw,name){var url=URL.createObjectURL(new Blob([raw],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(function(){URL.revokeObjectURL(url);},1000);}
+  function downloadCurrentSleep(){try{var raw=localStorage.getItem(KEY);if(raw!==null){try{var checked=validateSleepStored(JSON.parse(raw));downloadSleepSnapshot(checked,'сон-локальная-копия.json');if(sleepBlocked)downloadRawSleep(raw,'сон-исходные-данные.json');}catch(e){downloadRawSleep(raw,'сон-повреждённые-исходные-данные.json');}}else{downloadRawSleep(JSON.stringify({format:'rezhim-sleep-missing',version:1,reason:'canonical snapshot missing'}),'сон-основная-копия-отсутствует.json');}recoveryRaw=raw;recoveryDownloaded=true;recoveryNotice('Исходные данные подготовлены. Сохраните файл приватно перед восстановлением.');}catch(e){recoveryNotice('Не удалось получить исходные данные из браузера. Восстановление заблокировано.');}}
   function previewSleep(input,source){recoveryCandidate=validSleepRecovery(input);recoverySource=source;renderSync();}
-  function restoreSleepPreview(){return sleepWriteLock(function(){if(!recoveryDownloaded||!recoveryCandidate){recoveryNotice('Сначала скачайте локальную резервную копию.');return false;}try{var raw=localStorage.getItem(KEY);if(raw!==recoveryRaw)throw Error('Локальные записи изменились. Скачайте свежую копию.');var old=raw?validSleepRecovery(JSON.parse(raw)):sleepSnapshot(),next=recoveryCandidate;if(!nonDestructiveRecovery(next,old)||!nonDestructiveRecovery(next,sleepSnapshot()))throw Error('Копия не содержит всех текущих записей. Восстановление заблокировано.');if(!next.ST.events.length&&!next.AR.length)throw Error('Пустую копию нельзя восстанавливать.');if(!window.confirm('Закройте все остальные вкладки приложения, включая старые версии, и убедитесь, что резервная копия сохранена. Восстановить выбранную копию только на этом устройстве? В облако ничего не отправится.'))return false;if(!nonDestructiveRecovery(next,old)||localStorage.getItem(KEY)!==raw)throw Error('Локальные записи изменились.');if(raw)localStorage.setItem(SLEEP_RECOVERY_KEY,raw);var written=JSON.stringify(next);localStorage.setItem(KEY,written);sleepRawBaseline=written;ingest(next);recoveryCandidate=null;recoveryDownloaded=false;rerender();renderSync();recoveryNotice('Архив восстановлен только на этом устройстве. Сервер не изменён.');return true;}catch(e){recoveryNotice(e.message);return false;}},true);}
+  function restoreSleepPreview(){return sleepWriteLock(function(){if(!recoveryDownloaded||!recoveryCandidate){recoveryNotice('Сначала скачайте локальную резервную копию.');return false;}try{var raw=localStorage.getItem(KEY);if(raw!==recoveryRaw)throw Error('Локальные записи изменились. Скачайте свежую копию.');var old=null,next=recoveryCandidate;try{if(raw!==null)old=validateSleepStored(JSON.parse(raw));}catch(e){}if(old&&!nonDestructiveRecovery(next,old))throw Error('Копия не содержит всех текущих записей. Восстановление заблокировано.');if(!nonDestructiveRecovery(next,sleepSnapshot()))throw Error('Копия не содержит всех текущих отметок из памяти.');if(!next.ST.events.length&&!next.AR.length)throw Error('Пустую копию нельзя восстанавливать.');var message='Закройте все остальные вкладки приложения, включая старые версии, и убедитесь, что резервная копия сохранена. Восстановить выбранную копию только на этом устройстве? В облако ничего не отправится.';if(!old)message+=' Полноту повреждённой или отсутствующей основной копии подтвердить невозможно. Прежняя резервная копия останется нетронутой.';if(!window.confirm(message))return false;if(localStorage.getItem(KEY)!==raw)throw Error('Локальные записи изменились.');if(raw!==null){var checkpoint=old?'rezhim-sleep-pre-restore-v1':'rezhim-sleep-damaged-v1',prior=localStorage.getItem(checkpoint);if(prior!==null&&prior!==raw){var base=checkpoint+'-'+Date.now(),i=0;checkpoint=base;while(localStorage.getItem(checkpoint)!==null){i++;checkpoint=base+'-'+i;}}localStorage.setItem(checkpoint,raw);if(localStorage.getItem(checkpoint)!==raw)throw Error('Не удалось сохранить исходные данные перед восстановлением.');}var written=JSON.stringify(next);localStorage.setItem(KEY,written);if(localStorage.getItem(KEY)!==written)throw Error('Локальное сохранение не подтверждено.');sleepRawBaseline=written;ingest(next);setSleepBlocked(false,'');recoveryCandidate=null;recoveryDownloaded=false;rerender();renderSync();recoveryNotice('Архив восстановлен только на этом устройстве. Сервер не изменён.');return true;}catch(e){recoveryNotice(e.message);return false;}},true);}
   function readLegacyCopyOnce(){if(!SY.cfg||!recoveryDownloaded||localStorage.getItem(KEY)!==recoveryRaw){recoveryNotice('Скачайте свежую локальную копию перед проверкой сервера.');return;}if(!window.confirm('Однократно прочитать сохранённую серверную копию сна? Записи не будут изменены.'))return;fetch(endpoint(),{cache:'no-store',method:'GET'}).then(function(r){if(!r.ok)throw Error('Серверная копия недоступна.');return r.json();}).then(function(data){if(!data||typeof data.d!=='string')throw Error('На сервере нет подходящей копии.');previewSleep(JSON.parse(data.d),'Серверная копия');}).catch(function(e){recoveryNotice(e.message);});}
   function rerender() {
     pendingRender = false;
@@ -1051,7 +1048,7 @@ body { margin: 0; }
     try { navigator.clipboard.writeText(txt).then(done, fallback); } catch (e) { fallback(); }
   }
   function renderSync() {
-    var el=$('syncBody');el.innerHTML='<p class="sync-p">Защита архива: автоматическая синхронизация сна приостановлена. Записи хранятся на устройстве; сервер не изменяется. Вы можете скачать или проверить резервную копию.</p><div class="set-btns"><button class="btn primary" data-act="sleep-backup">Скачать локальную копию сна</button><button class="btn" data-act="sleep-memory-backup">Скачать текущие отметки из памяти (включая несохранённые)</button><button class="btn" data-act="sleep-recovery">Проверить предыдущую локальную копию</button><button class="btn" data-act="sleep-import">Выбрать JSON</button>'+(SY.cfg?'<button class="btn" data-act="sleep-server">Проверить серверную копию (только чтение)</button>':'')+'</div><input id="sleepRecoveryFile" type="file" accept="application/json,.json" hidden><p id="sleepRecoveryNotice" class="sync-p" role="status"></p>';
+    var el=$('syncBody');el.innerHTML='<p class="sync-p">Защита архива: автоматическая синхронизация сна приостановлена. Записи хранятся на устройстве; сервер не изменяется. Вы можете скачать или проверить резервную копию.</p><div class="set-btns"><button class="btn primary" data-act="sleep-backup">Скачать локальную копию сна</button><button class="btn" data-act="sleep-memory-backup">Скачать текущие отметки из памяти (включая несохранённые)</button><button class="btn" data-act="sleep-recovery">Проверить предыдущую локальную копию</button><button class="btn" data-act="sleep-damaged-download">Скачать сохранённые повреждённые исходные данные</button><button class="btn" data-act="sleep-import">Выбрать JSON</button>'+(SY.cfg?'<button class="btn" data-act="sleep-server">Проверить серверную копию (только чтение)</button>':'')+'</div><input id="sleepRecoveryFile" type="file" accept="application/json,.json" hidden><p id="sleepRecoveryNotice" class="sync-p" role="status"></p>';
     $('sleepRecoveryNotice').textContent=sleepStorageWarning;
     $('sleepRecoveryFile').addEventListener('change',function(e){var f=e.target.files[0];if(!f)return;if(f.size>10000000){recoveryNotice('Файл слишком большой.');return;}f.text().then(function(t){previewSleep(JSON.parse(t),'Выбранный JSON');}).catch(function(err){recoveryNotice(err.message);});});
     if(recoveryCandidate){var box=document.createElement('div'),p=document.createElement('p');p.className='sync-p';p.textContent=recoverySource+': дней архива '+recoveryCandidate.AR.length+', отметок текущего дня '+recoveryCandidate.ST.events.length+'. На устройстве: дней '+AR.length+', отметок '+ST.events.length+'.';box.append(p);var b=document.createElement('button');b.className='btn';b.dataset.act='sleep-restore';b.textContent='Восстановить копию только на устройстве';box.append(b);var d=document.createElement('button');d.className='btn';d.dataset.act='sleep-candidate-download';d.textContent='Скачать выбранную копию';box.append(d);el.append(box);}
@@ -1184,6 +1181,7 @@ body { margin: 0; }
   document.addEventListener('click', function (e) {
     var t = e.target.closest('[data-act]');
     if (!t) return;
+    if(sleepBlocked&&['press','night-wake','night-quick','night-morning','undo','nudge','nudge-reset','missed-add','reset','edit-save','add-nap','del-nap','rem-test','rem-test2'].indexOf(t.dataset.act)>=0){setView('set');recoveryNotice(sleepStorageWarning);return;}
     switch (t.dataset.act) {
       case 'tab': setView(t.dataset.v); break;
       case 'press': press(); break;
@@ -1194,6 +1192,7 @@ body { margin: 0; }
       case 'nudge': nudge(+t.dataset.d); break;
       case 'nudge-reset': nudgeReset(); break;
       case 'sleep-backup': downloadCurrentSleep(); break;
+      case 'sleep-damaged-download': try{var damaged=localStorage.getItem('rezhim-sleep-damaged-v1');if(damaged===null)throw Error('Сохранённые повреждённые данные отсутствуют.');downloadRawSleep(damaged,'сон-повреждённые-исходные-данные.json');}catch(err){recoveryNotice(err.message);}break;
       case 'sleep-memory-backup': try{downloadSleepSnapshot(validSleepRecovery(sleepSnapshot()),'сон-текущие-отметки.json');recoveryNotice('Копия текущих отметок из памяти подготовлена.');}catch(err){recoveryNotice(err.message);}break;
       case 'sleep-recovery': try { var old=localStorage.getItem(SLEEP_RECOVERY_KEY); if(!old)throw Error('Предыдущая копия отсутствует.');previewSleep(JSON.parse(old),'Предыдущая локальная копия'); }catch(err){recoveryNotice(err.message);} break;
       case 'sleep-import': $('sleepRecoveryFile').click(); break;
@@ -1235,6 +1234,7 @@ body { margin: 0; }
   });
   document.addEventListener('change', function (e) {
     var t = e.target;
+    if(sleepBlocked&&(t.matches&&t.matches('select[data-k]')||['remOn','remLead','remName'].indexOf(t.id)>=0)){renderSettings();renderRem();recoveryNotice(sleepStorageWarning);return;}
     if (t.matches && t.matches('select[data-k]')) onSelect(t);
     else if (t.id === 'remOn') { S.remind.on = t.checked; save(); if (t.checked) scheduleReminder(); else cancelReminder(); }
     else if (t.id === 'remLead') { S.remind.lead = +t.value; save(); }
