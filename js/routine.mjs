@@ -1,4 +1,4 @@
-import {localFamilyStatus,FAMILY_BASE_KEY,FAMILY_PENDING_KEY} from './family-sync-controller.mjs';
+import {FAMILY_BASE_KEY,FAMILY_PENDING_KEY} from './family-sync-controller.mjs';
 import {personalStorage,FAMILY_EPOCH_KEY,withEditorWriteLock} from './personal-write-guard.mjs';
 import {createActivityController} from './next-activity.mjs';
 import {mountWeeklyAnalytics} from './weekly-analytics.mjs';
@@ -19,7 +19,8 @@ const escapeText=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;'
 const hm=ts=>Number.isFinite(ts)?new Date(ts).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}):'';
 const whenFor=ts=>Number.isFinite(ts)?{date:localDate(ts),time:hm(ts)}:{date:lastTimeline?.date||localDate(),time:hm(Date.now())};
 function showFamilySettings(){switchSection('routine');$('tab-set').click();$('jointJournalNotice').scrollIntoView({block:'start',behavior:'smooth'})}
-function renderFoodFamilyStatus(){const h=$('food-family-status'),p=$('food-family-detail');if(!h||!p)return;const s=localFamilyStatus(localStorage);const time=s.savedAt?new Date(s.savedAt).toLocaleString('ru-RU',{dateStyle:'short',timeStyle:'short'}):'';h.textContent=s.kind==='dirty'?'Есть несинхронизированные изменения':s.kind==='saved'?'Последнее сохранение в семейный дневник: '+time:'Хранится на этом устройстве';p.textContent=s.kind==='dirty'?'Последняя подтверждённая копия: '+time+'. Сравните записи вручную.':s.kind==='saved'?'Подтверждённая копия на этом устройстве. Новые записи отправляются только вручную.':'Семейная копия создаётся только вручную после подтверждения.'}
+let familyUi=null;
+function renderFoodFamilyStatus(){familyUi?.renderStatus?.()}
 function switchSection(section){if(!['routine','food'].includes(section))return;activeSection=section;$('app-shell').dataset.section=section;$('routineSection').hidden=section!=='routine';$('foodSection').hidden=section!=='food';$('app-tab-routine').setAttribute('aria-selected',section==='routine');$('app-tab-food').setAttribute('aria-selected',section==='food');if(section==='food'){renderFoodFamilyStatus();const frame=$('mealsFrame');if(!frame.getAttribute('src'))frame.src='meals/index.html';else{dispatchOpen();if(frameLoaded&&origin!=='null')frame.contentWindow?.postMessage({channel:'rezhim-meals-v1',type:'visible'},origin)}}window.scrollTo(0,0)}
 const FOOD_RETURN='rezhim-v16-food-return';
 window.rezhimRoutineAutoReady=()=>{try{if(editingTemplate!==null||document.querySelector('#mealTimeDialog[open],#nextActivityHost details[open]'))return false;const frame=$('mealsFrame');if(activeSection==='food'){if(!frameLoaded||frame.contentWindow?.rezhimFoodAutoReady?.()!==true||!frame.contentWindow?.rezhimFoodView?.())return false;sessionStorage.setItem(FOOD_RETURN+'-check','1');sessionStorage.removeItem(FOOD_RETURN+'-check');return true}return !frame?.getAttribute('src')||frameLoaded&&frame.contentWindow?.rezhimFoodAutoReady?.()===true}catch{return false}};
@@ -85,5 +86,5 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-routine-ac
 });
 const activity=createActivityController({storage:editorStorage,onChange:()=>window.rezhimMealRefresh?.(),onMeal:row=>openMeal(row.id,row.kind==='actual'?'actual':'plan')});
 function analytics(context){const host=$('weeklyAnalytics');if(!host)return;const d=foodData();mountWeeklyAnalytics(host,{...context,entries:d.entries,foods:d.foods})}
-const notice=$('jointJournalNotice');if(notice){const family=mountFamilySync(notice,{onDataApplied:reloadFamilyView});if(family.emailCallback||family.invitationCallback)showFamilySettings()}
+const notice=$('jointJournalNotice');if(notice){const family=familyUi=mountFamilySync(notice,{onDataApplied:reloadFamilyView});if(family.emailCallback||family.invitationCallback)showFamilySettings()}
 window.rezhimMealHooks={timeline,settings,analytics};window.rezhimMealRefresh?.();settings();try{if(sessionStorage.getItem(FOOD_RETURN))switchSection('food')}catch{}

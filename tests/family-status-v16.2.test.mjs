@@ -1,0 +1,6 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {familySyncPresentation as p} from '../js/family-sync-ui.mjs';
+const view={role:'member',phase:'synced',lastSuccessfulAt:1700000000000,autoEnabled:true},local={kind:'saved'};
+test('current, verified enabled sync is automatic, disabled remains explicitly manual',()=>{const enabled=p({view,local});assert.match(enabled.label,/синхронизировано/);assert.match(enabled.detail,/отправляются автоматически/);assert.doesNotMatch(enabled.detail,/вручную/);const disabled=p({view:{...view,autoEnabled:false},local});assert.match(disabled.detail,/выключена/);assert.match(disabled.detail,/вручную/)});
+test('local changes, pending, offline, deferred and conflict never claim sync success',()=>{for(const opts of [{local:{kind:'dirty'}},{queued:true},{online:false},{view:{...view,phase:'deferred'}},{view:{...view,phase:'conflict'}},{view:{...view,phase:'pending'}},{view:{...view,phase:'error'}},{view:{...view,role:null}},{local:{kind:'local'}},{view:{...view,lastSuccessfulAt:null}}])assert.doesNotMatch(p({view,local,...opts}).label,/синхронизировано/);assert.match(p({view,local:{kind:'dirty'}}).detail,/автоматически/);assert.match(p({view,local,online:false}).label,/Нет связи/);assert.match(p({view:{...view,phase:'deferred'},local}).detail,/после закрытия редактора/)});
