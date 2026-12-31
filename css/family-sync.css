@@ -1,0 +1,178 @@
+/* V7 family access: additive, namespaced card. The old sleep-sync controls stay intact. */
+#app-shell .family-sync-card {
+  background:var(--surface);
+  color:var(--ink);
+  border:1px solid var(--line);
+  border-radius:22px;
+  padding:16px;
+  box-shadow:var(--shadow-card);
+  min-width:0;
+  display:grid;
+  gap:12px;
+}
+#app-shell .family-sync-card > * { min-width:0; max-width:100%; }
+#app-shell .family-sync-title {
+  display:flex;
+  align-items:center;
+  gap:7px 10px;
+  flex-wrap:wrap;
+}
+#app-shell .family-sync-kicker {
+  flex-basis:100%;
+  color:var(--muted);
+  font-size:11px;
+  font-weight:680;
+  letter-spacing:.075em;
+  line-height:1.2;
+}
+#app-shell .family-sync-card h2 {
+  flex:1 1 152px;
+  margin:0;
+  font-size:22px;
+  font-weight:730;
+  line-height:1.12;
+  letter-spacing:-.03em;
+}
+#app-shell .family-sync-status {
+  min-height:28px;
+  display:inline-flex;
+  align-items:center;
+  width:fit-content;
+  max-width:100%;
+  border-radius:99px;
+  padding:5px 9px;
+  background:var(--food-base);
+  color:var(--food-ink);
+  font-size:12px;
+  font-weight:650;
+  line-height:1.25;
+  white-space:normal;
+}
+#app-shell .family-sync-note,
+#app-shell .family-sync-warning {
+  font-size:14px;
+  line-height:1.48;
+  margin:0;
+  color:var(--muted);
+  overflow-wrap:anywhere;
+}
+#app-shell .family-sync-warning {
+  background:var(--food-peach);
+  color:var(--ink);
+  border:1px solid var(--line);
+  padding:10px 12px;
+  border-radius:13px;
+}
+#app-shell .family-sync-preview,
+#app-shell .family-sync-conflict {
+  min-width:0;
+  display:grid;
+  gap:10px;
+  padding:13px;
+  background:var(--food-faint);
+  border:1px solid var(--line);
+  border-radius:17px;
+}
+#app-shell .family-sync-card h3,
+#app-shell .family-sync-card h4 { margin:0; font-size:16px; font-weight:700; line-height:1.3; overflow-wrap:anywhere; }
+#app-shell .family-sync-steps {
+  margin:0;
+  padding-inline-start:20px;
+  color:var(--muted);
+  font-size:14px;
+  line-height:1.5;
+}
+#app-shell .family-sync-steps li { padding-block:4px; }
+#app-shell .family-sync-actions { display:flex; flex-wrap:wrap; gap:7px; min-width:0; }
+#app-shell .family-sync-actions:empty { display:none; }
+#app-shell .family-sync-actions > button {
+  flex:1 1 124px;
+  min-height:44px;
+  max-width:100%;
+  white-space:normal;
+  overflow-wrap:anywhere;
+}
+#app-shell .family-sync-card button.btn {
+  min-height:44px;
+  max-width:100%;
+  padding:8px 12px;
+  border-radius:13px;
+  line-height:1.25;
+}
+#app-shell .family-sync-card button.btn.primary {
+  background:var(--food-ink);
+  border-color:var(--food-ink);
+  color:var(--surface);
+}
+#app-shell .family-sync-card button:disabled { opacity:.62; }
+#app-shell .family-sync-check {
+  display:flex; align-items:flex-start; gap:9px;
+  min-height:44px; padding:8px 9px;
+  background:var(--surface);
+  border:1px solid var(--line);
+  border-radius:12px;
+  font-size:14px;
+  line-height:1.4;
+  color:var(--ink);
+}
+#app-shell .family-sync-check input {
+  flex:0 0 22px;
+  width:22px;
+  height:22px;
+  margin:0;
+  accent-color:var(--food-ink);
+}
+#app-shell .family-sync-check span { min-width:0; overflow-wrap:anywhere; }
+#app-shell .family-sync-check:has(input:focus-visible) {
+  outline:3px solid var(--focus);
+  outline-offset:3px;
+}
+#app-shell .family-sync-summary { display:grid; gap:6px; min-width:0; }
+#app-shell .family-sync-summary-row {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  align-items:baseline;
+  gap:3px 8px;
+  background:var(--surface);
+  border:1px solid var(--line);
+  border-radius:12px;
+  padding:8px 10px;
+  min-width:0;
+}
+#app-shell .family-sync-summary-row strong { grid-column:1/-1; font-size:15px; overflow-wrap:anywhere; }
+#app-shell .family-sync-summary-row span { font-size:13px; color:var(--muted); line-height:1.35; overflow-wrap:anywhere; }
+#app-shell .family-sync-conflict { background:var(--surface); padding:10px; }
+#app-shell .family-sync-version {
+  border-radius:12px;
+  padding-inline:9px;
+  border:1px solid var(--line);
+  background:var(--food-faint);
+  min-width:0;
+}
+#app-shell .family-sync-version summary {
+  cursor:pointer;
+  min-height:44px;
+  padding-block:12px;
+  font-size:14px;
+  font-weight:650;
+}
+#app-shell .family-sync-record {
+  font:13px/1.45 ui-monospace, monospace;
+  color:var(--ink);
+  white-space:pre-wrap;
+  overflow-wrap:anywhere;
+  min-width:0;
+  max-height:240px;
+  overflow:auto;
+  margin:0 0 10px;
+}
+#app-shell .family-sync-card :where(button,summary,input):focus-visible {
+  outline:3px solid var(--focus);
+  outline-offset:3px;
+}
+@media (max-width:380px) {
+  #app-shell .family-sync-card { padding:13px; gap:10px; }
+  #app-shell .family-sync-preview { padding:11px; }
+  #app-shell .family-sync-actions > button { flex-basis:100%; }
+  #app-shell .family-sync-card h2 { font-size:20px; }
+}

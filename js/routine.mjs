@@ -1,6 +1,6 @@
 import {createActivityController} from './next-activity.mjs';
 import {mountWeeklyAnalytics} from './weekly-analytics.mjs';
-import {familySyncStatus} from './family-sync.mjs';
+import {mountFamilyAuth} from './family-auth-ui.mjs';
 import {emptySchedule,validateSchedule,validateTemplate,calculateInstances,combineTimeline,setManualInstance,localDate,wallTime} from './meal-schedule.mjs';
 import {validate as validateMeals,meals} from '../meals/model.mjs';
 const SKEY='rezhim-meal-schedule-v1',MKEY='rezhim-meals-v1';
@@ -75,5 +75,5 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-routine-ac
 });
 const activity=createActivityController({onChange:()=>window.rezhimMealRefresh?.(),onMeal:row=>openMeal(row.id,row.kind==='actual'?'actual':'plan')});
 function analytics(context){const host=$('weeklyAnalytics');if(!host)return;const d=foodData();mountWeeklyAnalytics(host,{...context,entries:d.entries,foods:d.foods})}
-const syncStatus=familySyncStatus();const notice=$('jointJournalNotice');if(notice){const h=document.createElement('h2');h.textContent='Совместный дневник: ожидает безопасной настройки';const p=document.createElement('p');p.className='meal-local-note';p.textContent=syncStatus.reason+' '+syncStatus.detail;notice.append(h,p)}
+const notice=$('jointJournalNotice');if(notice)mountFamilyAuth(notice);
 window.rezhimMealHooks={timeline,settings,analytics};window.rezhimMealRefresh?.();settings();
