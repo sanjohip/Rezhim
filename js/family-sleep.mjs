@@ -29,6 +29,16 @@ function compatibleArchiveEdit(old,next,base,current){
  if(eq(old,next))return true;
  // saveEdit(0) also changes the previous nightEnd atomically.
  if(old.nightEnd===base.ST.events[0]&&next.nightEnd===current.ST.events[0]&&eq({...old,nightEnd:next.nightEnd},next))return true;
+ // A lagging peer may have corrected one live mark just before the
+ // other peer committed rollover. After that commit the receiver's
+ // common base already contains this day in AR. Accept only the
+ // immediately preceding, exactly wake-linked archive row with a
+ // single non-first mark correction, identical other facts and no
+ // changes to the archive identity/boundary. The 3-way pick still
+ // rejects different edits to the same row; timeline validation still
+ // rejects overlaps.
+ const latest=[...base.AR].sort((a,b)=>b.ev[0]-a.ev[0])[0];
+ if(latest?.ev[0]===old.ev[0]&&base.ST.events.length&&current.ST.events.length&&old.nightEnd===base.ST.events[0]&&next.nightEnd===current.ST.events[0]&&old.nightEnd===next.nightEnd&&old.ev[0]===next.ev[0]&&old.ev.length===next.ev.length&&old.ev.filter((v,i)=>v!==next.ev[i]).length===1&&eq({...old,ev:next.ev},next))return true;
  const merged=mergeArchive(old,next);return !!merged&&eq(merged,next);
 }
 function safeTransition(base,next){
@@ -62,16 +72,56 @@ function mergeTrusted(l,r,b,choices,conflict){
  let S=eq(l.S,r.S)||eq(r.S,b.S)?l.S:eq(l.S,b.S)?r.S:choices['sleep-settings']==='local'?l.S:choices['sleep-settings']==='remote'?r.S:null;
  if(!S){conflict('sleep-settings',l.S,r.S,'Настройки сна изменены на двух устройствах.');S=l.S}
  const lm=new Map(l.AR.map(d=>[d.ev[0],d])),rm=new Map(r.AR.map(d=>[d.ev[0],d])),bm=new Map(b.AR.map(d=>[d.ev[0],d]));const AR=[];
- for(const id of new Set([...bm.keys(),...lm.keys(),...rm.keys()])){const old=bm.get(id),a=lm.get(id),c=rm.get(id);if(old&&(!a||!c)){conflict('sleep-archive/'+id,a,c,'Одновременное изменение архивного дня; ни одна запись не удалена.');continue;}if(!old&&a&&c&&!eq(a,c)){const m=mergeArchive(a,c);if(m){AR.push(m);continue;}}const selected=pick('sleep-archive/'+id,a??absent,c??absent,old??absent);if(selected!==absent)AR.push(selected)}
+ const key=b.ST.events[0];
+ // Narrow proof of a first-wake correction: no other timestamp or day
+ // metadata changes on the correcting branch, and the same archived night
+ // boundary (if present) is updated with it. An append on the peer then
+ // remains aligned to the exact common day's indices.
+ const firstCorrection=x=>{
+  const e=x.ST.events,o=b.ST.events;
+  if(!o.length||e.length<o.length||(e.length-o.length)%2!==0||e[0]===key||!prefix(o.slice(1),e.slice(1))||x.AR.some(row=>row.ev[0]===key))return false;
+  const prev=b.AR.find(row=>row.nightEnd===key);
+  return prev?x.AR.some(row=>row.ev[0]===prev.ev[0]&&eq(row,{...prev,nightEnd:e[0]})):o.length>=2;
+ };
+ // An exact completed-day rollover may coexist with a one-mark correction
+ // made on the still-active copy. Do not equate different wakes, discard
+ // a row, or infer identity from calendar dates alone.
+ const rolloverRow=x=>{
+  const row=key&&x.AR.find(d=>d.ev[0]===key);
+  return row&&b.ST.events.length===2*b.S.win.length&&x.ST.events.length>0&&row.nightEnd===x.ST.events[0]&&row.nightEnd>b.ST.events.at(-1)&&eq(row.win,b.S.win)&&eq(row.nap,b.S.nap)?row:null;
+ };
+ const liveCorrection=x=>{
+  const e=x.events,o=b.ST.events;
+  return !!key&&o.length>=2&&e.length===o.length&&e[0]===key&&e.filter((v,i)=>v!==o[i]).length===1&&eq({...x,events:o},b.ST);
+ };
+ const archCorrection=(row,x)=>row&&x&&x.nightEnd===row.nightEnd&&eq(x.win,row.win)&&eq(x.nap,row.nap)&&liveCorrection(liveFromArchive(x));
+ const lrow=rolloverRow(l),rrow=rolloverRow(r),lr=lrow&&eq(liveFromArchive(lrow),b.ST)?lrow:null,rr=rrow&&eq(liveFromArchive(rrow),b.ST)?rrow:null;
+ let crossed=null;
+ if(lr&&!rm.has(key)&&liveCorrection(r.ST))crossed={row:{...lr,ev:r.ST.events},ST:l.ST};
+ else if(rr&&!lm.has(key)&&liveCorrection(l.ST))crossed={row:{...rr,ev:l.ST.events},ST:r.ST};
+ else if(lrow&&!rm.has(key)&&liveCorrection(r.ST)&&eq(liveFromArchive(lrow),r.ST))crossed={row:lrow,ST:l.ST};
+ else if(rrow&&!lm.has(key)&&liveCorrection(l.ST)&&eq(liveFromArchive(rrow),l.ST))crossed={row:rrow,ST:r.ST};
+ for(const id of new Set([...bm.keys(),...lm.keys(),...rm.keys()])){const old=bm.get(id),a=lm.get(id),c=rm.get(id);
+  if(id===key&&crossed){AR.push(crossed.row);continue;}
+  // Reapplying the merged result to the device which rolled over must
+  // prove the same exact correction against the same live common base.
+  if(id===key&&!old&&a&&c){
+   if(lr&&archCorrection(lr,c)){AR.push(c);continue;}
+   if(rr&&archCorrection(rr,a)){AR.push(a);continue;}
+  }
+  if(old&&(!a||!c)){conflict('sleep-archive/'+id,a,c,'Одновременное изменение архивного дня; ни одна запись не удалена.');continue;}if(!old&&a&&c&&!eq(a,c)){const m=mergeArchive(a,c);if(m){AR.push(m);continue;}}const selected=pick('sleep-archive/'+id,a??absent,c??absent,old??absent);if(selected!==absent)AR.push(selected)}
  let ST;
- if(eq(l.ST,r.ST))ST=l.ST;else if(eq(l.ST,b.ST))ST=r.ST;else if(eq(r.ST,b.ST))ST=l.ST;else {
-  // Only merge independent edits to the same active day. Never mix a new
-  // day with events from an old one or guess at conflicting timeline edits.
-  const key=b.ST.events[0];if(!key||l.ST.events[0]!==key||r.ST.events[0]!==key){conflict('sleep-current/'+(key||0),l.ST,r.ST,'Два разных текущих дня.');return null}
+ if(crossed)ST=crossed.ST;else if(eq(l.ST,r.ST))ST=l.ST;else if(eq(l.ST,b.ST))ST=r.ST;else if(eq(r.ST,b.ST))ST=l.ST;else {
+  // Positional edits may merge when the starts match, or when exactly
+  // one branch proves the first-wake correction and the other only
+  // appends complete sleep/wake pairs to the common day's marks.
+  const appended=x=>prefix(b.ST.events,x.ST.events)&&x.ST.events.length>b.ST.events.length&&(x.ST.events.length-b.ST.events.length)%2===0;
+  const compatibleCorrection=(a,c)=>firstCorrection(a)&&(c.ST.events[0]===key&&appended(c)||c.ST.events[0]===a.ST.events[0]&&firstCorrection(c))&&(a.ST.events.length===b.ST.events.length||c.ST.events.length===b.ST.events.length||eq(a.ST.events.slice(1),c.ST.events.slice(1)));
+  if(!key||!(l.ST.events[0]===key&&r.ST.events[0]===key||compatibleCorrection(l,r)||compatibleCorrection(r,l))){conflict('sleep-current/'+(key||0),l.ST,r.ST,'Два разных текущих дня.');return null}
   const arr=(path,a,c,old)=>{
    if(eq(a,c)||eq(c,old))return a;if(eq(a,old))return c;
    if(prefix(old,a)&&prefix(a,c))return c;if(prefix(old,c)&&prefix(c,a))return a;
-   if(a.length>=old.length&&c.length>=old.length&&(a.length===old.length||c.length===old.length)){const merged=old.map((v,i)=>pick(path+'/'+i,a[i],c[i],v));return [...merged,...(a.length>old.length?a:c).slice(old.length)]}
+   if(a.length>=old.length&&c.length>=old.length&&(a.length===old.length||c.length===old.length||eq(a.slice(old.length),c.slice(old.length)))){const merged=old.map((v,i)=>pick(path+'/'+i,a[i],c[i],v));return [...merged,...(a.length>old.length?a:c).slice(old.length)]}
    return pick(path,a,c,old);
   };
   const over={};for(const k of new Set([...Object.keys(b.ST.over),...Object.keys(l.ST.over),...Object.keys(r.ST.over)])){const v=pick('sleep-over/'+k,l.ST.over[k]??absent,r.ST.over[k]??absent,b.ST.over[k]??absent);if(v!==absent)over[k]=v}

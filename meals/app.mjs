@@ -3,18 +3,19 @@ import {mountIntroductionUI} from './introduction-ui.mjs';
 import {INTRO_KEYS,loadIntroductions,persistIntroductions,startIntroduction,recordIntroduction,confirmIntroductionNext,resumeIntroduction,cancelIntroduction} from './introduction.mjs';
 import {commitIntroductionFinal} from './introduction-integration.mjs';
 import {allowedAtMeal,validateMealItems} from './rotation.mjs';
-import {readRotation,rotationKey,invalidateRotation} from './rotation-ui.mjs';
+import {readRotation,rotationKey,invalidateRotation,rotationStorageFailed} from './rotation-ui.mjs?v=19';
 import {previewProductMerge,validateProductList} from './product-import.mjs';
-import {createWeekController,canPlan,invalidateWeek} from './week.mjs';
-import {renderObservations,refreshObservationsReport} from './observations.mjs';
+import {createWeekController,canPlan,invalidateWeek,weekStorageFailed} from './week.mjs?v=19';
+import {renderObservations,refreshObservationsReport,observationsStorageFailed} from './observations.mjs?v=19';
 import {collectBackup,prepareRestore,restoreLocal,sanitizedSleepRows} from './backup.mjs';
 import {groups,meals,statuses,blank,demo,uid,localDate,shiftDate,isDate,defaultTimes,foodGroups,blocked,known,covered,matchSlots,suggestions,snapshot,entryAtoms,diversity,validate} from './model.mjs';
 const $=s=>document.querySelector(s),main=$('#main'),dialog=$('#dialog'),modal=$('#modal');
 const ESC=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const storage=personalStorage();
 const key='rezhim-meals-v1',demoKey='rezhim-meals-demo-v1';
+let returnView=null;
 let isDemo=false,page='today',date=localDate(),month=date.slice(0,7),search='',filter='all',statusFilter='all',historyMeal='all',historyFood='all',draft=null,foodDraft=null,storageError=false;
-try{const k='rezhim-v16-food-return',raw=sessionStorage.getItem(k);if(raw){sessionStorage.removeItem(k);const v=JSON.parse(raw);if(['today','history','products'].includes(v.page)&&isDate(v.date)){page=v.page;date=v.date;month=/^\d{4}-\d{2}$/.test(v.month)?v.month:date.slice(0,7)}}}catch{}
+try{const k='rezhim-v16-food-return',raw=sessionStorage.getItem(k);if(raw){sessionStorage.removeItem(k);const v=JSON.parse(raw);if(['today','history','products','week','observations','introduction'].includes(v.page)&&isDate(v.date)){returnView=v;page=v.page;date=v.date;month=/^\d{4}-\d{2}$/.test(v.month)?v.month:date.slice(0,7);search=typeof v.search==='string'?v.search:'';filter=typeof v.filter==='string'?v.filter:'all';statusFilter=typeof v.statusFilter==='string'?v.statusFilter:'all';historyMeal=typeof v.historyMeal==='string'?v.historyMeal:'all';historyFood=typeof v.historyFood==='string'?v.historyFood:'all'}}}catch{}
 function load(k,f){try{let raw=storage.getItem(k);return raw?validate(JSON.parse(raw)):f()}catch{storageError=true;return f()}}
 let editorStale=false;
 window.addEventListener('storage',e=>{if(e.key===FAMILY_EPOCH_KEY||e.key===key||e.key==='rezhim-meals-week-v1'||e.key==='rezhim-observations-v1'||e.key==='rezhim-meals-rotation-v1'||e.key==='rezhim-introductions-v1'){editorStale=true;const el=document.querySelector('#stale-editor-notice');if(!el){const box=document.createElement('div');box.id='stale-editor-notice';box.className='banner';box.setAttribute('role','alert');box.textContent='Дневник изменён в другом окне. Перед продолжением обновите страницу. Несохранённые записи можно экспортировать.';main.prepend(box)}}});
@@ -25,7 +26,7 @@ const unsavedModes=new Set();
 let bridgeContext=null,previousFoodPage='today',familyCompact={kind:'red',label:'Локальная версия'};
 function renderCompactStatus(){if(page==='settings')return;const title=page==='history'?main.querySelector('.history-date-heading h2'):main.querySelector('.page-head h1,.intro-title,.obs-top h1');if(!title)return;let b=main.querySelector('.family-status-compact');if(!b){b=document.createElement('button');b.type='button';b.className='family-status-compact';b.dataset.action='family-settings';b.setAttribute('aria-label','Синхронизация — открыть настройки');const dot=document.createElement('span');dot.className='sync-dot';dot.setAttribute('aria-hidden','true');const label=document.createElement('span');label.setAttribute('role','status');b.append(dot,label);title.after(b)}if(b.dataset.syncKind!==familyCompact.kind)b.dataset.syncKind=familyCompact.kind;if(b.lastChild.textContent!==familyCompact.label)b.lastChild.textContent=familyCompact.label}
 
-function updateCompactStatus(v){if(v&&['green','red','amber'].includes(v.kind)&&['Синхронизировано','Локальная версия','Синхронизация…','Ожидает сверки'].includes(v.label)){familyCompact={kind:v.kind,label:v.label};renderCompactStatus()}}
+function updateCompactStatus(v){if(v&&['green','red','amber'].includes(v.kind)&&['Синхронизировано','Локальная версия','Синхронизация…','Ожидает сверки','Сохраните изменения'].includes(v.label)){familyCompact={kind:v.kind,label:v.label};renderCompactStatus()}}
 try{if(window.parent!==window&&window.parent.location.origin===location.origin)updateCompactStatus(window.parent.rezhimFamilyCompactStatus?.())}catch{}
 function bridgeNotify(type,extra={}){if(window.parent!==window&&location.origin!=='null')window.parent.postMessage({channel:'rezhim-meals-v1',type,...extra},location.origin)}
 function save(){const k=isDemo?demoKey:key;try{storage.setItem(k,JSON.stringify(db()));unsavedModes.delete(k);storageError=unsavedModes.size>0;if(!isDemo)bridgeNotify('changed');return true}catch{unsavedModes.add(k);storageError=true;toast('Не удалось сохранить в браузере. Данные временно в памяти; скачайте резервную копию.');return false}}
@@ -78,7 +79,8 @@ document.addEventListener('click',e=>{const b=e.target.closest('button[data-acti
 $('#demo-toggle').addEventListener('click',()=>doAction('demo'));
 document.addEventListener('input',e=>{const x=e.target;switch(x.id){case 'food-search':search=x.value;filterFoods();break;case 'draft-search':draft._search=x.value;$('#manual-list').innerHTML=manualList();break;case 'draft-date':draft.date=x.value;break;case 'draft-time':draft.time=x.value;break;case 'draft-note':draft.note=x.value;break;case 'food-name':foodDraft.name=x.value;break;case 'food-note':foodDraft.note=x.value;break;case 'food-date':foodDraft.date=x.value;break;case 'ingredient-search':$('#ingredient-list').innerHTML=ingredientList(x.value);break}});
 document.addEventListener('change',async e=>{const x=e.target;if(x.id==='status-filter'){statusFilter=x.value;filterFoods()}else if(x.id==='draft-meal'){draft.meal=x.value;draft.time=defaultTimes[x.value];render()}else if(x.id==='draft-intake')draft.intake=x.value;else if(x.id==='history-meal'){historyMeal=x.value;render()}else if(x.id==='history-food'){historyFood=x.value;render()}else if(x.id==='food-status'){foodDraft.status=x.value;if(x.value==='introduced'&&!foodDraft.date){foodDraft.date=localDate();$('#food-date').value=foodDraft.date}}else if(x.id==='is-recipe'){foodDraft._recipe=x.checked;$('#ingredient-picker').hidden=!x.checked}else if(x.dataset.foodGroup){if(x.checked)foodDraft.groups=[x.dataset.foodGroup]}else if(x.dataset.ingredient){const id=x.dataset.ingredient;foodDraft.ingredients=x.checked?[...new Set([...foodDraft.ingredients,id])]:foodDraft.ingredients.filter(a=>a!==id)}else if(x.dataset.template&&x.value){const meal=x.dataset.template,value=x.value;await withEditorWriteLock(()=>{if(db().templates[meal].length>=12){toast('До 12 групп в шаблоне');x.value='';return}db().templates[meal].push(value);save();render()}).catch(e=>toast(e.message))}else if(x.id==='import-file'){const f=x.files?.[0];if(!f)return;try{if(f.size>20e6)throw Error('Файл слишком большой');const json=JSON.parse(await f.text());pendingImport=prepareRestore(json,isDemo?'demo':'personal');const info=pendingImport;openModal('Восстановить дневник?','<p class="sub">Будут заменены записи питания: '+info.data.entries.length+', продукты: '+info.data.foods.length+'. '+(info.legacy?'Старая копия: меню недели, наблюдения и настройки распорядка останутся прежними.':'Новая копия: также заменятся избранное, покупки, наблюдения и новые настройки событий.'+(info.rotation?' Настройки разнообразия будут восстановлены.':' Настройки разнообразия останутся прежними.')+(info.introductions?' Записи ввода продукта будут восстановлены.':' Записи ввода продукта останутся прежними.')+'')+'</p>'+(info.sleep?'<p class="sub">Сон из этого JSON восстанавливается отдельно в разделе Режим → Защита архива.</p>':'')+'<div class="row wrap">'+btn('Отмена','modal-close','ghost')+btn('Восстановить','confirm-import','primary')+'</div>')}catch(err){toast(err.message||'Не удалось прочитать файл')}x.value=''}});
-render();
+if(returnView?.week&&page==='week')weekController.restoreView(returnView.week);
+render();if(returnView?.scrollY>0)requestAnimationFrame(()=>window.scrollTo(0,returnView.scrollY));
 
 window.addEventListener('message',e=>{
  if(window.parent===window||e.source!==window.parent||e.origin!==location.origin||location.origin==='null')return;
@@ -94,9 +96,24 @@ window.addEventListener('message',e=>{
  page='build';render();window.scrollTo({top:0,behavior:'instant'});
 });
 // Readiness only; the same-origin parent asks synchronously before any auto reload.
-window.rezhimFoodAutoReady=()=>!isDemo&&!storageError&&!editorStale&&unsavedModes.size===0&&!dialog.open&&!draft&&['today','history','products'].includes(page)&&!['INPUT','SELECT','TEXTAREA'].includes(document.activeElement?.tagName);
+const draftControls=new Set(),visualControls=new Set();
+function trackFoodEdit(e){const x=e.target;if(!x?.matches?.('input,select,textarea'))return;delete x.dataset.syncSaved;
+ // These controls hold edits until explicit Save/Submit. Other observation
+ // controls are local filters; they only affect a visible view restoration.
+ if(x.closest('form.obs-card,.intro-form')||x.matches('.intro-confirm input,.week-grocery-form input,[data-favorite-name],[data-favorite-date],[data-grocery-name]')||x.type==='file'&&x.files?.length)draftControls.add(x);
+ else if(x.closest('#observationsHost'))visualControls.add(x);
+}
+document.addEventListener('input',trackFoodEdit,true);
+document.addEventListener('change',trackFoodEdit,true);
+function liveDirty(set){for(const x of set){if(!x.isConnected||x.dataset.syncSaved==='true'||x.type==='file'&&!x.files?.length)set.delete(x);else return true}return false}
+function foodHasUnsafeEdit(){
+ return storageError||editorStale||unsavedModes.size!==0||dialog.open||!!draft||weekStorageFailed('personal')||weekStorageFailed('demo')||rotationStorageFailed('personal')||rotationStorageFailed('demo')||observationsStorageFailed('personal')||observationsStorageFailed('demo')||[...introCache.values()].some(v=>v.error)||weekController.hasDraft()||!!document.querySelector('[data-sync-editor="active"]')||liveDirty(draftControls)
+}
+// Hidden iframe: route, demo and stale keyboard focus are visual state, not
+// evidence of an unsaved personal edit. Never ignore actual draft/storage errors.
+window.rezhimFoodAutoReady=({hidden=false}={})=>!foodHasUnsafeEdit()&&(hidden||!isDemo&&!liveDirty(visualControls)&&['today','history','products','week','observations','introduction'].includes(page)&&!['INPUT','SELECT','TEXTAREA'].includes(document.activeElement?.tagName));
 if(typeof MutationObserver!=='undefined')new MutationObserver(renderCompactStatus).observe(main,{childList:true,subtree:true});
-window.rezhimFoodView=()=>['today','history','products'].includes(page)?{page,date,month}:null;
+window.rezhimFoodView=()=>['today','history','products','week','observations','introduction'].includes(page)?{page,date,month,search,filter,statusFilter,historyMeal,historyFood,week:page==='week'?weekController.view():null,scrollY:window.scrollY}:null;
 bridgeNotify('ready');
 
 let pendingProducts=null,pendingProductFingerprint=null,pendingRecipeSelections=Object.create(null);

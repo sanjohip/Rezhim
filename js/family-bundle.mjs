@@ -1,4 +1,4 @@
-import {validateSharedSleep,mergeSharedSleep} from './family-sleep.mjs?v=18';
+import {validateSharedSleep,mergeSharedSleep} from './family-sleep.mjs?v=19';
 import {FAMILY_EPOCH_KEY} from './personal-write-guard.mjs';
 // V7 candidate client contract. Local-only pure validation/merge, no network or credentials.
 import {blank} from '../meals/model.mjs';
@@ -68,17 +68,26 @@ function mergeArray(path,local,remote,base,hasBase,pick,identity){
 export function mergeBundles({local,remote,base=null,choices={}}){
  const l=validateBundle(local),r=validateBundle(remote),b=base===null?null:validateBundle(base),hasBase=!!b,conflicts=[];
  if(!isObject(choices))throw Error('Некорректный выбор конфликта');
- const linked=new Set([l,r,...(b?[b]:[])].flatMap(x=>x.meals.entries.flatMap(e=>[e.id,e.planId]).filter(Boolean)));
+ const linked=new Set([l,r,...(b?[b]:[])].flatMap(x=>x.meals.entries.flatMap(e=>[e.id,e.planId,typeof e.templateId==='string'?'meal-'+e.date+'-'+e.templateId:null]).filter(Boolean)));
  const noLock=x=>x&&{...x,locked:false};
  const metadata=x=>x&&({id:x.id,templateId:x.templateId,date:x.date,meal:x.meal,label:x.label});
- const derived=x=>x&&!x.manual&&!x.locked&&['predicted','unknown'].includes(x.status);
+ const derived=x=>x&&!x.manual&&['predicted','unknown'].includes(x.status);
+ const calculated=x=>x&&!x.manual&&['actual','predicted','unknown','fixed'].includes(x.status);
  const pick=(path,a,c,old,h=hasBase)=>{
   if(path.startsWith('schedule-instance/')&&a&&c&&h){
    if(equal(noLock(a),noLock(c)))return {...clone(a),locked:a.locked||c.locked};
    if(old&&a.manual&&!c.manual&&equal(noLock(c),noLock(old)))return clone(a);
    if(old&&c.manual&&!a.manual&&equal(noLock(a),noLock(old)))return clone(c);
-   // Prediction is calculated on render, not a meal fact. Two unlocked,
-   // unlinked estimates for the same template need not block actual data.
+   // Locking a calculated time is a clock effect, not a meal fact or
+   // manual change. When one side only locks the common estimate and
+   // the other recalculates it, keep that recalculation with its own lock.
+   if(old&&!linked.has(a.id)&&calculated(old)&&calculated(a)&&calculated(c)&&equal(metadata(old),metadata(a))&&equal(metadata(a),metadata(c))){
+    if(!old.locked&&a.locked&&equal(noLock(a),noLock(old)))return clone(c);
+    if(!old.locked&&c.locked&&equal(noLock(c),noLock(old)))return clone(a);
+   }
+   // Prediction is calculated on render, not a meal fact. Two unlinked
+   // estimates for the same template need not block actual data, even
+   // if one crossed its auto-lock boundary on a different device.
    if(!linked.has(a.id)&&derived(a)&&derived(c)&&equal(metadata(a),metadata(c))){
     if(old&&equal(a,old))return clone(c);if(old&&equal(c,old))return clone(a);
     return clone(a.ts===null?c:c.ts===null?a:a.ts<=c.ts?a:c);

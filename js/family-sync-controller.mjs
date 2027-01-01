@@ -1,6 +1,7 @@
 import {PERSONAL_WRITE_LOCK} from './personal-write-guard.mjs';
-import {capturePersonalBundle,validateBundle,encodeBundle,decodeBundle,mergeBundles,bundleSummary,applyBundleLocal,PERSONAL_KEYS,emptyBundle} from './family-bundle.mjs?v=18';
-import {fingerprintPayload} from './family-firestore-adapter.mjs?v=18';
+import {capturePersonalBundle,validateBundle,encodeBundle,decodeBundle,mergeBundles,bundleSummary,applyBundleLocal,PERSONAL_KEYS,emptyBundle} from './family-bundle.mjs?v=19';
+import {fingerprintPayload} from './family-firestore-adapter.mjs?v=19';
+import {recoverLegacyPending} from './family-pending-legacy-v19.mjs?v=19';
 export const FAMILY_AUTO_KEY='rezhim-family-auto-v1';
 export const FAMILY_PENDING_KEY='rezhim-family-pending-v1',FAMILY_BASE_KEY='rezhim-family-base-v1';
 const AUTO_CHECKPOINT='rezhim-family-auto-backup-v1';
@@ -37,8 +38,9 @@ export function createFamilySyncController({adapter,storage,onChange=()=>{},onDa
  function pending(){return readLocal(storage,FAMILY_PENDING_KEY,'pending')}
  function lastBase(){const b=readLocal(storage,FAMILY_BASE_KEY,'base');return b&&same(identity,b)?b:null}
  function autoEnabled(){try{const opt=JSON.parse(storage.getItem(FAMILY_AUTO_KEY)||'null');return sleepEnabled&&opt?.version===1&&same(identity,opt)&&opt.enabled!==false&&!!lastBase()}catch{return false}}
+ function retryablePreview(){return phase==='preview'&&preview?.origin==='auto'&&!backupGenerated&&!remoteBackupGenerated&&!Object.keys(preview.choices).length}
  function view(){let p=null;try{const q=pending();p=q?{sameFamily:!!identity&&same(identity,q),...(identity&&same(identity,q)?{baseRevision:q.baseRevision}:{})}:null}catch{p={error:true}}
-  return {phase,reason,busy,role:identity?.role||null,syncedRevision,lastSuccessfulAt,autoEnabled:autoEnabled(),management:canManage(identity?.role)&&adapter.managementEnabled?{loaded:managed!==null,occupied:!!managed?.memberUid,maskedMember:managed?.memberUid?managed.memberUid.slice(0,3)+'•••'+managed.memberUid.slice(-4):null,invitesEnabled:adapter.invitesEnabled===true,invite:managed?.invite?{...managed.invite}:null,ownerDevicesEnabled:identity.role==='owner'&&adapter.ownerDevicesEnabled===true,ownerDevice:managed?.ownerDevice?clone(managed.ownerDevice):null,error:managementError}:null,pending:p,preview:preview?{status:preview.merge.status,reason:preview.merge.reason||'',conflicts:clone(preview.merge.conflicts),local:bundleSummary(preview.local.bundle),remote:preview.remote.bundle?bundleSummary(preview.remote.bundle):null,merged:preview.merge.bundle?bundleSummary(preview.merge.bundle):null,backupGenerated,remoteBackupGenerated,includeSleep:preview.includeSleep,remoteRevision:preview.remote.revision}:null}}
+  return {phase,reason,busy,autoPreview:retryablePreview(),role:identity?.role||null,syncedRevision,lastSuccessfulAt,autoEnabled:autoEnabled(),management:canManage(identity?.role)&&adapter.managementEnabled?{loaded:managed!==null,occupied:!!managed?.memberUid,maskedMember:managed?.memberUid?managed.memberUid.slice(0,3)+'•••'+managed.memberUid.slice(-4):null,invitesEnabled:adapter.invitesEnabled===true,invite:managed?.invite?{...managed.invite}:null,ownerDevicesEnabled:identity.role==='owner'&&adapter.ownerDevicesEnabled===true,ownerDevice:managed?.ownerDevice?clone(managed.ownerDevice):null,error:managementError}:null,pending:p,preview:preview?{status:preview.merge.status,reason:preview.merge.reason||'',conflicts:clone(preview.merge.conflicts),local:bundleSummary(preview.local.bundle),remote:preview.remote.bundle?bundleSummary(preview.remote.bundle):null,merged:preview.merge.bundle?bundleSummary(preview.merge.bundle):null,backupGenerated,remoteBackupGenerated,includeSleep:preview.includeSleep,remoteRevision:preview.remote.revision}:null}}
  // A server-confirmed denial or changed identity invalidates only this controller's
  // in-memory authorization and remote preview. Never erase the local diary, base,
  // durable pending operation, or any backup the parent has already downloaded.
@@ -61,9 +63,9 @@ export function createFamilySyncController({adapter,storage,onChange=()=>{},onDa
  function checkSleep(){if(sleepEnabled&&!sleepReady())throw Error('Локальные записи сна не подтверждены. Сначала восстановите или сохраните их и обновите страницу.')}
  async function prepare({includeSleep=sleepEnabled}={}){return run(async()=>{if(includeSleep&&!sleepEnabled)throw Error('Сон синхронизируется отдельно.');if(sleepEnabled&&!includeSleep)throw Error('Семейный дневник должен включать сон.');checkSleep();await recheck();if(pending())throw Error('Сначала завершите или отмените ожидающую отправку после резервной копии.');set('checking');const local=capturePersonalBundle(storage,{includeSleep,allowPausedLegacy:sleepEnabled}),remote=await adapter.read(identity),prior=lastBase();if(!sleepEnabled){ensureNoSleep(remote.bundle);if(prior)ensureNoSleep(decodeBundle(prior.payload));}if(prior&&prior.revision>remote.revision)throw Error('Семейная версия неожиданно устарела. Нужна проверка; отправка остановлена.');
  const freshDevice=Object.values(local.guard).every(v=>v===null);preview={local,remote,base:prior?decodeBundle(prior.payload):freshDevice?validateBundle(emptyBundle()):null,includeSleep,choices:Object.create(null),merge:null};backupGenerated=false;remoteBackupGenerated=false;rebuild();return set('preview','Проверьте различия и сохраните резервную копию перед переносом.')})}
- function choose(path,choice){if(busy||!preview||!preview.merge.conflicts.some(c=>c.path===path&&!c.unresolvedSleep)||!['local','remote'].includes(choice))return view();preview.choices[path]=choice;rebuild();return publish()}
- function localBackup(){if(!preview)throw Error('Сначала подготовьте предварительный просмотр.');backupGenerated=true;publish();return backupShape(preview.local.bundle)}
- function remoteBackup(){if(!preview?.remote.bundle)throw Error('Нет общей версии для резервной копии.');remoteBackupGenerated=true;publish();return backupShape(preview.remote.bundle)}
+ function choose(path,choice){if(busy||!preview||!preview.merge.conflicts.some(c=>c.path===path&&!c.unresolvedSleep)||!['local','remote'].includes(choice))return view();preview.origin='manual';preview.choices[path]=choice;rebuild();return publish()}
+ function localBackup(){if(!preview)throw Error('Сначала подготовьте предварительный просмотр.');preview.origin='manual';backupGenerated=true;publish();return backupShape(preview.local.bundle)}
+ function remoteBackup(){if(!preview?.remote.bundle)throw Error('Нет общей версии для резервной копии.');preview.origin='manual';remoteBackupGenerated=true;publish();return backupShape(preview.remote.bundle)}
  async function pendingBackup(){await recheck();const raw=storage.getItem(FAMILY_PENDING_KEY),p=checkStored(raw,'pending');if(!p||!same(identity,p))throw Error('Нет ожидающей отправки для подтверждённой учётной записи.');pendingBackupRaw=raw;return backupShape(decodeBundle(p.payload))}
  function checkPreview(){checkSleep();if(!preview||preview.merge.status!=='ready'||!backupGenerated||preview.remote.bundle&&!remoteBackupGenerated)throw Error('Сначала разрешите различия и сохраните обе резервные копии.');if(!localStillMatches(storage,preview.local.guard))throw Error('Локальные записи изменились. Обновите предварительный просмотр.')}
  async function applyAndRemember({remote,local,includeSleep,expectedPending=null}){
@@ -105,7 +107,11 @@ export function createFamilySyncController({adapter,storage,onChange=()=>{},onDa
  function preserveQueue(q,raw,proof){const key='rezhim-family-auto-recovery-v1-'+q.opId;exactStore(storage,key,{version:1,pending:raw,checkpoint:proof.cp});if(storage.getItem(FAMILY_PENDING_KEY)!==raw)throw Error('Ожидающая отправка изменилась.');storage.removeItem(FAMILY_PENDING_KEY);}
  async function recoverAuto(q,raw,prior){
   const proof=await autoProof(q,prior);
-  if(!proof)return {done:true,view:set('pending','Ожидающая отправка требует проверки. Исходная копия сохранена.')};
+  if(!proof){
+   const migration=await recoverLegacyPending({q,raw,prior,identity,adapter,storage,recheck});
+   if(migration.status==='released')return {done:false};
+   return {done:true,view:set(migration.status==='deferred'?'deferred':'conflict',migration.reason)};
+  }
   let local=capturePersonalBundle(storage,{includeSleep:true,allowPausedLegacy:true}),remote=await adapter.read(identity);
   if(!remote.bundle||remote.revision<prior.revision)return {done:true,view:set('conflict','Общая версия отсутствует или устарела. Записи сохранены.')};
   let result;
@@ -161,7 +167,7 @@ export function createFamilySyncController({adapter,storage,onChange=()=>{},onDa
   return {done:changed||payload===remotePayload,view:v};
  }
  async function autoSync(){
-  if(!autoEnabled()||!['signed-in','synced','offline','deferred','pending'].includes(phase)||busy)return view();
+  if(!autoEnabled()||!(['signed-in','synced','offline','deferred','pending'].includes(phase)||retryablePreview())||busy)return view();
   return run(()=>withLock(async()=>{
    if(!autoEnabled())return view();
    for(let pass=0;pass<4;pass++){
@@ -170,7 +176,12 @@ export function createFamilySyncController({adapter,storage,onChange=()=>{},onDa
     if(queued){const recovered=await recoverAuto(queued,raw,prior);if(recovered.done)return recovered.view;continue}
     const local=capturePersonalBundle(storage,{includeSleep:true,allowPausedLegacy:true}),remote=await adapter.read(identity);
     if(!remote.bundle||remote.revision<prior.revision)return set('conflict','Общая версия отсутствует или устарела. Автоматическая отправка остановлена.');
-    preview={local,remote,base:decodeBundle(prior.payload),includeSleep:true,choices:Object.create(null),merge:null};backupGenerated=false;remoteBackupGenerated=false;rebuild();
+    // Keep an automatically produced review retryable, but only for a
+    // different saved local snapshot or a different confirmed remote revision.
+    // User-selected/manual review and downloaded backup context stay frozen.
+    if(retryablePreview()&&preview.remote.revision===remote.revision&&encodeBundle(preview.remote.bundle)===encodeBundle(remote.bundle)&&localStillMatches(storage,preview.local.guard))return view();
+    if(retryablePreview()&&!autoReady())return set('deferred','Есть общие изменения. Сверка возобновится после закрытия редактора. Черновики сохранены.');
+    preview={local,remote,base:decodeBundle(prior.payload),includeSleep:true,choices:Object.create(null),merge:null,origin:'auto'};backupGenerated=false;remoteBackupGenerated=false;rebuild();
     if(preview.merge.status!=='ready')return set('preview','Обе версии содержат несовместимые изменения. Исходные копии сохранены.');
     const payload=encodeBundle(preview.merge.bundle),localPayload=encodeBundle(local.bundle),remotePayload=encodeBundle(remote.bundle);
     if(payload!==localPayload&&!autoReady())return set('deferred','Есть общие изменения. Сверка возобновится после закрытия редактора. Черновики сохранены.');

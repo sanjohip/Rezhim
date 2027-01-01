@@ -1,8 +1,8 @@
-import {PERSONAL_KEYS} from './family-bundle.mjs?v=18';
+import {PERSONAL_KEYS} from './family-bundle.mjs?v=19';
 import {hasPersonalWriteLock} from './personal-write-guard.mjs';
-import {productionFamilyAdapterStatus} from './family-firestore-adapter.mjs?v=18';
-import {authOnboardingStatus,createProductionAuthOnboarding} from './family-auth-onboarding.mjs?v=18';
-import {createFamilySyncController,FAMILY_AUTO_KEY,FAMILY_BASE_KEY,localFamilyStatus} from './family-sync-controller.mjs?v=18';
+import {productionFamilyAdapterStatus} from './family-firestore-adapter.mjs?v=19';
+import {authOnboardingStatus,createProductionAuthOnboarding} from './family-auth-onboarding.mjs?v=19';
+import {createFamilySyncController,FAMILY_AUTO_KEY,FAMILY_BASE_KEY,localFamilyStatus} from './family-sync-controller.mjs?v=19';
 import {ANONYMOUS_PROVIDER} from './family-auth-claims.mjs';
 import {parseInvitation,parseAnyInvitation,parseOwnerDeviceInvitation,parseInvitationURL,invitationURL} from './family-invite.mjs';
 const canManage=role=>['owner','owner-device'].includes(role);
@@ -13,7 +13,8 @@ const labels={foods:'Продукты',introduced:'Введено продукт
 export function familySyncPresentation({view:v=null,local={kind:'local'},online=true,queued=false,joining=false,standalone=false}={}){
  const auto=v?.autoEnabled===true,mode=auto?'Автоматическая синхронизация включена.':'Автоматическая синхронизация выключена.';
  if(!online||v?.phase==='offline')return {label:'Нет связи · записи на устройстве',detail:auto?'После восстановления связи автоматически проверим общие записи.':mode+' Данные сохранены локально.'};
- if(v?.phase==='deferred')return {label:'Есть общие изменения · закройте редактор',detail:'Сверка продолжится автоматически после закрытия редактора. Черновики защищены.'};
+ if(v?.phase==='deferred'&&v.reason?.includes('редактор'))return {label:'Есть общие изменения · закройте редактор',detail:'Сверка продолжится автоматически после закрытия редактора. Черновики защищены.'};
+ if(v?.phase==='deferred'||v?.phase==='pending'&&auto)return {label:'Синхронизация…',detail:'Записи сохранены. Автоматически повторим отправку или проверку.'};
  if(['preview','conflict','pending','pending-other-family'].includes(v?.phase))return {label:'Нужна сверка · записи сохранены',detail:'Откройте совместный дневник и проверьте различия. Данные не заменяются автоматически.'};
  if(v?.phase==='error')return {label:'Синхронизация не подтверждена',detail:'Локальные записи сохраняются. Проверьте семейный доступ.'};
  if(joining||v?.busy||queued)return {label:'Синхронизация…',detail:'Проверяем общие записи. Подтверждение появится после завершения.'};
@@ -22,7 +23,7 @@ export function familySyncPresentation({view:v=null,local={kind:'local'},online=
  if(local.kind==='dirty')return {label:'Есть изменения · ожидают синхронизации',detail:auto?'Изменения будут отправлены автоматически при безопасной сверке.':'Автоматическая синхронизация выключена. Отправьте изменения в совместном дневнике.'};
  return {label:'Подключено · сверка ещё не подтверждена',detail:mode+' Общие записи ещё не подтверждены.'};
 }
-export function familyCompactPresentation(options={}){const p=familySyncPresentation(options),v=options.view;if(p.label.startsWith('Это устройство синхронизировано'))return {kind:'green',label:'Синхронизировано'};if(p.label==='Синхронизация…'||p.label.startsWith('Есть изменения')&&v?.autoEnabled)return {kind:'amber',label:'Синхронизация…'};if(p.label.startsWith('Нужна сверка')||p.label.startsWith('Есть общие изменения'))return {kind:'amber',label:'Ожидает сверки'};return {kind:'red',label:'Локальная версия'}}
+export function familyCompactPresentation(options={}){const p=familySyncPresentation(options),v=options.view;if(p.label.startsWith('Это устройство синхронизировано'))return {kind:'green',label:'Синхронизировано'};if(p.label==='Синхронизация…'||p.label.startsWith('Есть изменения')&&v?.autoEnabled)return {kind:'amber',label:'Синхронизация…'};if(p.label.startsWith('Есть общие изменения'))return {kind:'amber',label:'Сохраните изменения'};if(p.label.startsWith('Нужна сверка'))return {kind:'amber',label:'Ожидает сверки'};return {kind:'red',label:'Локальная версия'}}
 function download(payload,filename){const blob=new Blob([JSON.stringify(payload,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
 export function mountFamilySync(host,{controller=null,status=productionFamilyAdapterStatus(),onboarding=null,storage=globalThis.localStorage,invitationHandoff=globalThis.rezhimTakeInvitation?.(),onDataApplied=()=>globalThis.location?.reload()}={}){
  if(!host)return {render(){}};
@@ -205,12 +206,12 @@ export function mountFamilySync(host,{controller=null,status=productionFamilyAda
  render();
  if(typeof window!=='undefined'&&window===globalThis){
   const personalKeys=new Set(Object.values(PERSONAL_KEYS));let timer=null,watch=null,watchController=null,watchEpoch=0,watchLoading=false,watchRetryAt=0,managementAt=0,running=false,queued=false,closed=false;
-  const ready=()=>!closed&&doc.visibilityState!=='hidden'&&navigator.onLine!==false&&controller?.view().autoEnabled&&['signed-in','synced','offline','deferred','pending'].includes(controller.view().phase);
+  const ready=()=>!closed&&doc.visibilityState!=='hidden'&&navigator.onLine!==false&&controller?.view().autoEnabled&&(['signed-in','synced','offline','deferred','pending'].includes(controller.view().phase)||controller.view().autoPreview);
   function disposeWatch(){watchEpoch++;watchLoading=false;watchController=null;if(watch){watch();watch=null}}
   function stop(){if(timer!==null)clearTimeout(timer);timer=null;queued=false;realtimeQueued=false;disposeWatch();renderQuick()}
   function schedule(delay=350){if(!ready())return;queued=true;realtimeQueued=true;renderQuick();if(timer!==null)clearTimeout(timer);timer=setTimeout(flush,delay)}
   async function flush(){timer=null;if(!ready()){queued=false;realtimeQueued=false;renderQuick();return}if(running||controller.view().busy){timer=setTimeout(flush,350);return}if(controller.view().phase==='deferred'&&!autoEditorReady()){queued=false;realtimeQueued=false;renderQuick();return}const c=controller;queued=false;running=true;try{await c.autoSync();if(c===controller&&canManage(c.view().role)&&!c.view().busy&&['synced','signed-in'].includes(c.view().phase)&&Date.now()-managementAt>=60000){managementAt=Date.now();await c.refreshManagement()}}catch{}finally{running=false;if(queued&&ready()&&timer===null)timer=setTimeout(flush,350);if(!queued||!ready()){realtimeQueued=false;renderQuick()}maintainRealtime()}}
-  maintainRealtime=()=>{if(!ready()){if(watchController||timer!==null)stop();return}if(watchController===controller&&(watch||watchLoading))return;if(watchController!==controller)disposeWatch();if(Date.now()<watchRetryAt)return;const c=controller,epoch=++watchEpoch;watchController=c;watchLoading=true;Promise.resolve(c.watchRemote?.(rev=>{if(epoch!==watchEpoch||c!==controller||!ready())return;const current=c.view().syncedRevision;if(current===null||current!==rev)schedule()},()=>{if(epoch!==watchEpoch||c!==controller)return;disposeWatch();watchRetryAt=Date.now()+15000;schedule(250)})).then(unsub=>{if(epoch!==watchEpoch||c!==controller||!ready()){unsub?.();return}watchLoading=false;watch=typeof unsub==='function'?unsub:()=>{}},()=>{if(epoch===watchEpoch){disposeWatch();watchRetryAt=Date.now()+15000;schedule(250)}})};
+  maintainRealtime=()=>{if(!ready()){if(watchController||timer!==null)stop();return}if(watchController===controller&&(watch||watchLoading))return;if(watchController!==controller)disposeWatch();if(Date.now()<watchRetryAt)return;const c=controller,epoch=++watchEpoch;watchController=c;watchLoading=true;Promise.resolve(c.watchRemote?.(rev=>{if(epoch!==watchEpoch||c!==controller||!ready())return;const v=c.view(),current=v.autoPreview?v.preview?.remoteRevision:v.syncedRevision;if(current===null||current!==rev)schedule()},()=>{if(epoch!==watchEpoch||c!==controller)return;disposeWatch();watchRetryAt=Date.now()+15000;schedule(250)})).then(unsub=>{if(epoch!==watchEpoch||c!==controller||!ready()){unsub?.();return}watchLoading=false;watch=typeof unsub==='function'?unsub:()=>{}},()=>{if(epoch===watchEpoch){disposeWatch();watchRetryAt=Date.now()+15000;schedule(250)}})};
   const resume=()=>{autoAttachRetryAt=0;maybeAutoAttach();if(!ready())return;watchRetryAt=0;maintainRealtime();schedule(250)};
   setInterval(()=>{maybeAutoAttach();if(ready()){maintainRealtime();schedule(250)}},60000);setInterval(()=>{renderQuick();if(ready()&&controller.view().phase==='deferred'&&autoEditorReady()&&!running&&timer===null)schedule(0)},1000);
   window.addEventListener('offline',()=>{stop();renderQuick()});window.addEventListener('online',resume);window.addEventListener('focus',resume);doc.addEventListener('visibilitychange',()=>{if(doc.visibilityState==='hidden')stop();else resume()});window.addEventListener('pagehide',()=>{closed=true;stop()});window.addEventListener('pageshow',()=>{closed=false;resume()});window.addEventListener('rezhim-personal-saved',()=>schedule());window.addEventListener('storage',e=>{if(personalKeys.has(e.key))schedule()});maintainRealtime();maybeAutoAttach();if(arrivedByInvite)void autoJoinInvitation()

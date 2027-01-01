@@ -1,5 +1,5 @@
 import {personalStorage,withEditorWriteLock} from '../js/personal-write-guard.mjs';
-import {createRotationController,readRotation} from './rotation-ui.mjs';
+import {createRotationController,readRotation} from './rotation-ui.mjs?v=19';
 import {allowedAtMeal,validateMealItems} from './rotation.mjs';
 import {uid,localDate,shiftDate,isDate,meals,groups,known,entryAtoms,suggestions,snapshot,defaultTimes} from './model.mjs';
 const KEY='rezhim-meals-week-v1',safeId=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(x);
@@ -67,10 +67,10 @@ export function createWeekController({getMode,getData,onPlan,onBack,onAutoFill,t
  render()}).catch(e=>toast(e.message))};
  host.onchange=e=>{const x=e.target;void withEditorWriteLock(()=>{const s=state(),w=shop(s);if(x.dataset.groceryDerived){const id=x.dataset.groceryDerived;w.checked=x.checked?[...new Set([...w.checked,id])]:w.checked.filter(i=>i!==id);store(s)}
  else if(x.dataset.groceryManual){const m=w.manual.find(m=>m.id===x.dataset.groceryManual);if(m)m.checked=x.checked;store(s)}
- else if(x.dataset.groceryName){const m=w.manual.find(m=>m.id===x.dataset.groceryName),v=x.value.trim();if(m&&text(v))m.name=v;else if(m)x.value=m.name;store(s)}}).catch(e=>toast(e.message))};
+ else if(x.dataset.groceryName){const m=w.manual.find(m=>m.id===x.dataset.groceryName),v=x.value.trim();if(m&&text(v))m.name=v;else if(m)x.value=m.name;if(store(s))x.dataset.syncSaved='true'}}).catch(e=>toast(e.message))};
  host.onsubmit=e=>{if(!e.target.matches('.week-grocery-form'))return;e.preventDefault();const name=e.target.elements.item.value.trim();if(!text(name))return;void withEditorWriteLock(()=>{const s=state(),w=shop(s);w.manual.push({id:uid(),name,checked:false});store(s,'Покупка добавлена');render()}).catch(e=>toast(e.message))};
  }
  function jump(date){if(isDate(date)){week=weekStart(date);selected=date}}
  function openRotation(){tab='rotation';render()}
- return {mount,addFavorite,jump,openRotation};
+ return {mount,addFavorite,jump,openRotation,hasDraft:()=>!!preview||rotationController.hasDraft(),view:()=>({week,selected,tab,rotation:rotationController.view()}),restoreView:v=>{if(isDate(v?.week)&&isDate(v?.selected)&&['menu','rotation','favorites','grocery'].includes(v.tab)){week=v.week;selected=v.selected;tab=v.tab;rotationController.restoreView(v.rotation)}}};
 }
