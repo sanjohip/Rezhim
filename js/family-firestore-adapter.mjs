@@ -1,7 +1,7 @@
 // Firebase modular SDK adapter candidate. No SDK import, initialization, real network,
 // or production connection is performed by this module. Gate stays closed pending
 // authorized project/Auth/Rules verification and emulator/two-account tests.
-import {encodeBundle,decodeBundle,MAX_BUNDLE_BYTES} from './family-bundle.mjs';
+import {encodeBundle,decodeBundle,MAX_BUNDLE_BYTES} from './family-bundle.mjs?v=18';
 import {ANONYMOUS_PROVIDER,GOOGLE_PROVIDER,verifiedFamilyProvider} from './family-auth-claims.mjs';
 import {INVITE_TTL_MS,formatInvitation,generateInvitationSecret,inviteSecretOk,parseInvitation,parseOwnerDeviceInvitation,formatOwnerDeviceInvitation} from './family-invite.mjs';
 const OWNER_DEVICE_GATE=true; // V15 release candidate: deploy only after approved matching Rules.
@@ -86,6 +86,16 @@ function makeAdapter({sdk,auth,db,projectId,allowSleep=true,managementEnabled=fa
   }
   need(auth.currentUser?.uid===id.uid,'account-changed');return result;
  }
+ // Read only the caller's exact operation receipt and the current state; no
+ // transaction or write is needed when local edits appeared after enqueue.
+ async function inspectPending({identity,baseRevision,bundle,opId}){
+  const id=await recheck(identity);need(revOk(baseRevision)&&opOk(opId),'invalid-operation');
+  const fingerprint=await fingerprintPayload(encodeBundle(bundle)),prior=getData(await sdk.getDocFromServer(at('familiesV1',id.familyId,'receipts',opId)));
+  await recheck(id);
+  if(prior===null)return {status:'missing'};
+  need(receiptValid(prior)&&prior.authorUid===id.uid&&prior.opId===opId&&prior.revision===baseRevision+1&&prior.fingerprint===fingerprint,'operation-reused');
+  return {status:'committed',revision:prior.revision,idempotent:true};
+ }
  const inviteSlot=fid=>at('familiesV1',fid,'inviteSlot','current');
  const inviteRef=(fid,secret)=>at('familiesV1',fid,'invites',secret);
  const proofRef=uid=>at('familyAnonymousProofs',uid);
@@ -125,5 +135,5 @@ function makeAdapter({sdk,auth,db,projectId,allowSleep=true,managementEnabled=fa
  const revokeMember=options=>changeMember({...options,remove:true});
  async function signIn(){need(typeof sdk.GoogleAuthProvider==='function'&&typeof sdk.signInWithPopup==='function','sign-in-unavailable');const provider=new sdk.GoogleAuthProvider();await sdk.signInWithPopup(auth,provider);return verifiedIdentity()}
  async function signOut(){need(typeof sdk.signOut==='function','sign-out-unavailable');await sdk.signOut(auth)}
- return Object.freeze({verifiedIdentity,read,watchState,commit,signIn,signOut,managementEnabled,managementStatus,attachMember,revokeMember,invitesEnabled,issueInvite,cancelInvite,redeemInvite,ownerDevicesEnabled,issueOwnerDeviceInvite,revokeOwnerDevice})
+ return Object.freeze({verifiedIdentity,read,watchState,commit,inspectPending,signIn,signOut,managementEnabled,managementStatus,attachMember,revokeMember,invitesEnabled,issueInvite,cancelInvite,redeemInvite,ownerDevicesEnabled,issueOwnerDeviceInvite,revokeOwnerDevice})
 }

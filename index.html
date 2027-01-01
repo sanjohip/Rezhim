@@ -280,7 +280,7 @@ body { margin: 0; }
   </main>
 
   <section id="setView" class="wrap settings-view" style="max-width:none" hidden>
-    <header class="settings-header"><h2>Настройки</h2><p class="set-note">Сон, питание, семейный доступ и резервные копии.</p><small class="set-note">Версия 17</small></header>
+    <header class="settings-header"><h2>Настройки</h2><p class="set-note">Сон, питание, семейный доступ и резервные копии.</p><small class="set-note">Версия 18</small></header>
     <section id="familyQuickStatus" class="family-sync-card" aria-label="Подключение семьи"></section>
     <section class="card" id="jointJournalNotice" aria-label="Совместный дневник"></section>
     <section class="card settings-food-link"><div class="card-h"><h2>Настройки питания</h2></div><p class="set-note">Шаблоны приёмов пищи и резервные копии дневника.</p><button id="foodSettingsLink" class="btn" data-routine-action="food-settings">Открыть настройки питания</button></section>
@@ -421,7 +421,7 @@ body { margin: 0; }
     catch(e){if(backupWritten)try{if(localStorage.getItem(SLEEP_RECOVERY_KEY)===old&&localStorage.getItem(KEY)===old){if(oldBackup===null)localStorage.removeItem(SLEEP_RECOVERY_KEY);else localStorage.setItem(SLEEP_RECOVERY_KEY,oldBackup);}}catch(ignore){}setSleepBlocked(true,'Не удалось подтвердить сохранение сна. В Режиме скачайте текущие отметки из памяти перед закрытием. Запись заблокирована.');recoveryNotice(sleepStorageWarning);return false;}
   },false); }
   window.rezhimSleepReady=function(){try{var raw=localStorage.getItem(KEY);if(sleepBlocked||raw!==sleepRawBaseline)return false;if(raw===null)return !ST.events.length&&!AR.length&&!localStorage.getItem(SLEEP_RECOVERY_KEY)&&JSON.stringify(S)===JSON.stringify({win:[150,180,210],nap:[90,90],custom:false,remind:{on:false,lead:15,name:''}});return JSON.stringify(validateSleepStored(JSON.parse(raw)))===JSON.stringify(sleepSnapshot());}catch(e){return false;}};
-  window.rezhimSleepAutoReady=function(){return window.rezhimSleepReady()&&editing===null&&!whenOpen&&!missedOpen&&!actTouched&&view!=='set';};
+  window.rezhimSleepAutoReady=function(){return window.rezhimSleepReady()&&editing===null&&!whenOpen&&!missedOpen&&!actTouched;};
   function save() { if(!sleepBlocked){persistLocal();scheduleReminder();} }
 
   /* ---------- the schedule ----------
@@ -1287,6 +1287,6 @@ body { margin: 0; }
   setInterval(function () { if (SY.cfg && !document.hidden) { flush(); syncResume(); } }, 20000);
 })();
 </script>
-<script type="module" src="js/routine.mjs?v=17"></script>
+<script type="module" src="js/routine.mjs?v=18"></script>
 </body>
 </html>

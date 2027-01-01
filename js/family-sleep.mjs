@@ -15,9 +15,74 @@ function day(x,key){if(!obj(x)||!times(x[key],10)||!over(x.over)||!marks(x))fail
 export function validateSharedSleep(o){if(!only(o,['S','ST','AR'])||!only(o.S,['win','nap','custom','remind'])||!only(o.ST,['events','over','nw','qw','nl'])||!config(o.S)||!(o.S.custom===undefined||typeof o.S.custom==='boolean')||!Array.isArray(o.AR))fail();const S={win:copy(o.S.win),nap:copy(o.S.nap),custom:!!o.S.custom},ST=day(o.ST,'events'),seen=new Set();const AR=o.AR.map(a=>{if(!only(a,['ev','win','nap','over','nw','qw','nl','nightEnd'])||!config(a)||!times(a.ev,10)||a.ev.length<2||a.nightEnd!==undefined&&(!time(a.nightEnd)||a.nightEnd<a.ev.at(-1))||seen.has(a.ev[0]))fail();seen.add(a.ev[0]);return {...day(a,'ev'),win:copy(a.win),nap:copy(a.nap),...(a.nightEnd!==undefined?{nightEnd:a.nightEnd}:{})}});if(ST.events.length&&seen.has(ST.events[0]))fail();return {S,ST,AR}}
 function factsPrefix(a,b){return prefix(a.events||a.ev,b.events||b.ev)&&prefix(a.nw,b.nw)&&prefix(a.qw,b.qw)&&prefix(a.nl,b.nl)&&eq(a.over,b.over)}
 function mergeArchive(a,b){if(eq(a,b))return a;if(!eq(a.win,b.win)||!eq(a.nap,b.nap)||a.nightEnd!==undefined&&b.nightEnd!==undefined&&a.nightEnd!==b.nightEnd)return null;if(factsPrefix(a,b))return {...b,...(a.nightEnd!==undefined?{nightEnd:a.nightEnd}:{})};if(factsPrefix(b,a))return {...a,...(b.nightEnd!==undefined?{nightEnd:b.nightEnd}:{})};return null}
+// A base from the last verified family revision is a common ancestor, not a
+// third competing diary. Keep historical rows unless the precise morning-undo
+// transition can be proved; permit a correction of the live timeline.
+function liveFromArchive(a){return {events:a.ev,over:a.over,nw:a.nw,qw:a.qw,nl:a.nl}}
+function validateTimeline(s,conflict){
+ const archive=[...s.AR].sort((a,b)=>a.ev[0]-b.ev[0]);
+ for(let i=0;i<archive.length;i++){const a=archive[i],end=a.nightEnd??a.ev.at(-1);for(let j=i+1;j<archive.length&&archive[j].ev[0]<end;j++)conflict('sleep-overlap/'+archive[j].ev[0],a,archive[j],'Архивные дни пересекаются по времени; нужен ручной разбор.');if(s.ST.events.length&&s.ST.events[0]<end&&s.ST.events.at(-1)>=a.ev[0])conflict('sleep-overlap-current/'+a.ev[0],s.ST,a,'Текущий день пересекается с архивным; автоматическая замена запрещена.')}
+ return {...s,AR:archive.reverse()};
+}
+function morningUndo(base,next){const last=[...base.AR].sort((a,b)=>b.ev[0]-a.ev[0])[0];return !!last&&base.ST.events.length===1&&last.nightEnd===base.ST.events[0]&&eq(liveFromArchive(last),next.ST)&&!next.AR.some(x=>x.ev[0]===last.ev[0])?last:null}
+function compatibleArchiveEdit(old,next,base,current){
+ if(eq(old,next))return true;
+ // saveEdit(0) also changes the previous nightEnd atomically.
+ if(old.nightEnd===base.ST.events[0]&&next.nightEnd===current.ST.events[0]&&eq({...old,nightEnd:next.nightEnd},next))return true;
+ const merged=mergeArchive(old,next);return !!merged&&eq(merged,next);
+}
+function safeTransition(base,next){
+ const undone=morningUndo(base,next),nextRows=new Map(next.AR.map(d=>[d.ev[0],d]));
+ for(const row of base.AR){if(undone&&row.ev[0]===undone.ev[0])continue;const candidate=nextRows.get(row.ev[0]);if(!candidate||!compatibleArchiveEdit(row,candidate,base,next))return false}
+ if(undone)return true;
+ const old=base.ST.events,cur=next.ST.events;if(!old.length)return true;
+ if(nextRows.has(old[0]))return true; // normal rollover, including an edited active day
+ if(!cur.length)return old.length===1&&!base.ST.nw.length&&!base.ST.qw.length;
+ // The first wake is editable. When there are several marks, a corrected
+ // start still needs another matching mark to prove this is the same day.
+ if(cur[0]!==old[0]&&old.length>1&&!old.slice(1).some((n,i)=>cur[i+1]===n))return false;
+ return true;
+}
+function mergeTrusted(l,r,b,choices,conflict){
+ const done=(s)=>validateTimeline(s,conflict);
+ if(eq(l,r)||eq(l,b)||eq(r,b)){
+  const next=eq(l,b)?r:l;
+  if(!safeTransition(b,next)){conflict('sleep-history',b,next,'Исторические записи или текущий день пропали без подтверждённого перехода.');return null}
+  return done(next);
+ }
+ // Genuine concurrent modifications. Validate archive preservation on both
+ // branches before looking for independent field changes.
+ if(!safeTransition(b,l)||!safeTransition(b,r)){conflict('sleep-history',l,r,'Исторические записи изменены несовместимо.');return null}
+ const absent=Symbol('absent'),same=(a,c)=>a===absent||c===absent?a===c:eq(a,c);
+ const pick=(path,a,c,old)=>{
+  if(same(a,c))return a;if(same(a,old))return c;if(same(c,old))return a;
+  conflict(path,a===absent?undefined:a,c===absent?undefined:c,'Одна отметка изменена на двух устройствах. Ни одна запись не удалена.');return a;
+ };
+ // Keep the existing explicit settings choice (not an archive overwrite).
+ let S=eq(l.S,r.S)||eq(r.S,b.S)?l.S:eq(l.S,b.S)?r.S:choices['sleep-settings']==='local'?l.S:choices['sleep-settings']==='remote'?r.S:null;
+ if(!S){conflict('sleep-settings',l.S,r.S,'Настройки сна изменены на двух устройствах.');S=l.S}
+ const lm=new Map(l.AR.map(d=>[d.ev[0],d])),rm=new Map(r.AR.map(d=>[d.ev[0],d])),bm=new Map(b.AR.map(d=>[d.ev[0],d]));const AR=[];
+ for(const id of new Set([...bm.keys(),...lm.keys(),...rm.keys()])){const old=bm.get(id),a=lm.get(id),c=rm.get(id);if(old&&(!a||!c)){conflict('sleep-archive/'+id,a,c,'Одновременное изменение архивного дня; ни одна запись не удалена.');continue;}if(!old&&a&&c&&!eq(a,c)){const m=mergeArchive(a,c);if(m){AR.push(m);continue;}}const selected=pick('sleep-archive/'+id,a??absent,c??absent,old??absent);if(selected!==absent)AR.push(selected)}
+ let ST;
+ if(eq(l.ST,r.ST))ST=l.ST;else if(eq(l.ST,b.ST))ST=r.ST;else if(eq(r.ST,b.ST))ST=l.ST;else {
+  // Only merge independent edits to the same active day. Never mix a new
+  // day with events from an old one or guess at conflicting timeline edits.
+  const key=b.ST.events[0];if(!key||l.ST.events[0]!==key||r.ST.events[0]!==key){conflict('sleep-current/'+(key||0),l.ST,r.ST,'Два разных текущих дня.');return null}
+  const arr=(path,a,c,old)=>{
+   if(eq(a,c)||eq(c,old))return a;if(eq(a,old))return c;
+   if(prefix(old,a)&&prefix(a,c))return c;if(prefix(old,c)&&prefix(c,a))return a;
+   if(a.length>=old.length&&c.length>=old.length&&(a.length===old.length||c.length===old.length)){const merged=old.map((v,i)=>pick(path+'/'+i,a[i],c[i],v));return [...merged,...(a.length>old.length?a:c).slice(old.length)]}
+   return pick(path,a,c,old);
+  };
+  const over={};for(const k of new Set([...Object.keys(b.ST.over),...Object.keys(l.ST.over),...Object.keys(r.ST.over)])){const v=pick('sleep-over/'+k,l.ST.over[k]??absent,r.ST.over[k]??absent,b.ST.over[k]??absent);if(v!==absent)over[k]=v}
+  ST={events:arr('sleep-events/'+key,l.ST.events,r.ST.events,b.ST.events),over,nw:arr('sleep-nw/'+key,l.ST.nw,r.ST.nw,b.ST.nw),qw:arr('sleep-qw/'+key,l.ST.qw,r.ST.qw,b.ST.qw),nl:arr('sleep-nl/'+key,l.ST.nl,r.ST.nl,b.ST.nl)};
+ }
+ try{return done(validateSharedSleep({S,ST,AR}))}catch{conflict('sleep-history',l,r,'Объединённые отметки не образуют допустимый день.');return null}
+}
 export function mergeSharedSleep(local,remote,base=null,choices={}){
  const states=[base,local,remote].filter(x=>x!==null).map(validateSharedSleep);if(!states.length)return {sleep:null,conflicts:[]};const l=local&&validateSharedSleep(local),r=remote&&validateSharedSleep(remote),b=base&&validateSharedSleep(base),conflicts=[],archive=new Map();
- function conflict(path,a,c,reason){conflicts.push({path,local:copy(a),remote:copy(c),reason,unresolvedSleep:true});}
+ function conflict(path,a,c,reason){conflicts.push({path,local:copy(a),remote:copy(c),reason,unresolvedSleep:path!=='sleep-settings'});}
+ if(l&&r&&b){const merged=mergeTrusted(l,r,b,choices,conflict);return conflicts.length||!merged?{sleep:null,conflicts}:{sleep:validateSharedSleep(merged),conflicts:[]}}
  for(const state of states)for(const d of state.AR){const id=d.ev[0];if(!archive.has(id))archive.set(id,d);else {const prior=archive.get(id),m=mergeArchive(prior,d);if(!m)conflict('sleep-archive/'+id,prior,d,'Один день архива содержит разные факты. Ни одна версия не удалена.');else archive.set(id,m)}}
  let S=l?.S||r?.S||b.S;if(l&&r&&!eq(l.S,r.S)){if(b&&eq(l.S,b.S))S=r.S;else if(b&&eq(r.S,b.S))S=l.S;else if(choices['sleep-settings']==='remote')S=r.S;else if(choices['sleep-settings']==='local')S=l.S;else conflicts.push({path:'sleep-settings',local:l.S,remote:r.S,base:b?.S,reason:'Выберите режим сна. Архивные факты не меняются.'})}
  const currents=states.map(x=>x.ST).filter(x=>x.events.length),ordered=currents.sort((a,b)=>a.events[0]-b.events[0]);let ST={events:[],over:{},nw:[],qw:[],nl:[]};

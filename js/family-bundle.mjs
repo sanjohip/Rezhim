@@ -1,4 +1,4 @@
-import {validateSharedSleep,mergeSharedSleep} from './family-sleep.mjs';
+import {validateSharedSleep,mergeSharedSleep} from './family-sleep.mjs?v=18';
 import {FAMILY_EPOCH_KEY} from './personal-write-guard.mjs';
 // V7 candidate client contract. Local-only pure validation/merge, no network or credentials.
 import {blank} from '../meals/model.mjs';
@@ -68,7 +68,24 @@ function mergeArray(path,local,remote,base,hasBase,pick,identity){
 export function mergeBundles({local,remote,base=null,choices={}}){
  const l=validateBundle(local),r=validateBundle(remote),b=base===null?null:validateBundle(base),hasBase=!!b,conflicts=[];
  if(!isObject(choices))throw Error('Некорректный выбор конфликта');
- const pick=(path,a,c,old,h=hasBase)=>chooseRecord(path,a,c,old,h,choices,conflicts);
+ const linked=new Set([l,r,...(b?[b]:[])].flatMap(x=>x.meals.entries.flatMap(e=>[e.id,e.planId]).filter(Boolean)));
+ const noLock=x=>x&&{...x,locked:false};
+ const metadata=x=>x&&({id:x.id,templateId:x.templateId,date:x.date,meal:x.meal,label:x.label});
+ const derived=x=>x&&!x.manual&&!x.locked&&['predicted','unknown'].includes(x.status);
+ const pick=(path,a,c,old,h=hasBase)=>{
+  if(path.startsWith('schedule-instance/')&&a&&c&&h){
+   if(equal(noLock(a),noLock(c)))return {...clone(a),locked:a.locked||c.locked};
+   if(old&&a.manual&&!c.manual&&equal(noLock(c),noLock(old)))return clone(a);
+   if(old&&c.manual&&!a.manual&&equal(noLock(a),noLock(old)))return clone(c);
+   // Prediction is calculated on render, not a meal fact. Two unlocked,
+   // unlinked estimates for the same template need not block actual data.
+   if(!linked.has(a.id)&&derived(a)&&derived(c)&&equal(metadata(a),metadata(c))){
+    if(old&&equal(a,old))return clone(c);if(old&&equal(c,old))return clone(a);
+    return clone(a.ts===null?c:c.ts===null?a:a.ts<=c.ts?a:c);
+   }
+  }
+  return chooseRecord(path,a,c,old,h,choices,conflicts);
+ };
  const arr=(path,a,c,old,id='id')=>mergeArray(path,a,c,old,hasBase,pick,id);
  const sleepResult=mergeSharedSleep(l.sleep,r.sleep,b?.sleep??null,choices);conflicts.push(...sleepResult.conflicts);
  const candidate={version:1,meals:{version:1,foods:arr('foods',l.meals.foods,r.meals.foods,b?.meals.foods),entries:arr('meals',l.meals.entries,r.meals.entries,b?.meals.entries),templates:Object.fromEntries(Object.keys(l.meals.templates).map(k=>[k,pick('meal-template/'+k,l.meals.templates[k],r.meals.templates[k],b?.meals.templates[k])]))},
@@ -83,12 +100,12 @@ export function mergeBundles({local,remote,base=null,choices={}}){
 }
 // Explicit local apply only after user backup + confirmed preview. Compare exact originally read
 // raw keys, avoid touching demo/legacy sync/reminder, and roll back only our own values.
-export function applyBundleLocal(storage,bundle,{guard,backupConfirmed=false,allowSleep=false,allowPausedLegacy=false}={}){
+export function applyBundleLocal(storage,bundle,{guard,backupConfirmed=false,allowSleep=false,allowPausedLegacy=false,trustedSleepBase=null,skipUnchanged=false}={}){
  if(!backupConfirmed||!isObject(guard))throw Error('Сначала сохраните резервную копию и подтвердите предварительный просмотр.');
  const b=validateBundle(bundle,{strict:true});if(b.sleep!==null&&(!allowSleep||!allowPausedLegacy&&legacySleepSyncActive(storage)))throw Error('Синхронизация сна требует отдельного безопасного отключения прежней записи.');
  const changes=[];
  for(const k of fields){if(k==='sleep'&&b.sleep===null)continue;if(!own(guard,k))throw Error('Нет проверенной локальной версии раздела '+k);const key=PERSONAL_KEYS[k],old=guard[k];if(storage.getItem(key)!==old)throw Error('Локальные записи изменились. Обновите предварительный просмотр.');
- let value=clone(b[k]);if(k==='sleep'&&old!==null){const prior=JSON.parse(old);if(prior?.S?.remind)value.S.remind=prior.S.remind;const check=mergeSharedSleep({...validateSharedSleep(prior),S:b.sleep.S},b.sleep,null);if(check.conflicts.length||!equal(check.sleep.ST,b.sleep.ST)||!equal(check.sleep.AR,[...b.sleep.AR].sort((a,b)=>b.ev[0]-a.ev[0])))throw Error('Общая копия сна не сохраняет все локальные факты. Перенос остановлен.');const ck='rezhim-sleep-pre-family-v1-'+globalThis.crypto.randomUUID();changes.push({k:'checkpoint',key:ck,old:null,value:old})}
+ let value=clone(b[k]);if(k!=='sleep'&&skipUnchanged&&old!==null&&equal(JSON.parse(old),value))continue;if(k==='sleep'&&old!==null){const prior=JSON.parse(old);if(skipUnchanged&&equal(validateSharedSleep(prior),b.sleep))continue;if(prior?.S?.remind)value.S.remind=prior.S.remind;const check=mergeSharedSleep({...validateSharedSleep(prior),S:b.sleep.S},b.sleep,trustedSleepBase===null?null:{...validateSharedSleep(trustedSleepBase),S:b.sleep.S});if(check.conflicts.length||!equal(check.sleep.ST,b.sleep.ST)||!equal(check.sleep.AR,[...b.sleep.AR].sort((a,b)=>b.ev[0]-a.ev[0])))throw Error('Общая копия сна не сохраняет все локальные факты. Перенос остановлен.');const ck='rezhim-sleep-pre-family-v1-'+globalThis.crypto.randomUUID();changes.push({k:'checkpoint',key:ck,old:null,value:old})}
  changes.push({k,key,old,value:JSON.stringify(value)})}
  const oldEpoch=storage.getItem(FAMILY_EPOCH_KEY),newEpoch=globalThis.crypto.randomUUID(),pendingEpoch='pending:'+newEpoch;
  changes.unshift({k:'epoch',key:FAMILY_EPOCH_KEY,old:oldEpoch,value:pendingEpoch});changes.push({k:'epoch',key:FAMILY_EPOCH_KEY,old:pendingEpoch,value:newEpoch});
