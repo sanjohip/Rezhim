@@ -1,7 +1,7 @@
 // Firebase modular SDK adapter candidate. No SDK import, initialization, real network,
 // or production connection is performed by this module. Gate stays closed pending
 // authorized project/Auth/Rules verification and emulator/two-account tests.
-import {encodeBundle,decodeBundle,MAX_BUNDLE_BYTES} from './family-bundle.mjs?v=20';
+import {encodeBundle,decodeBundle,MAX_BUNDLE_BYTES} from './family-bundle.mjs?v=21';
 import {ANONYMOUS_PROVIDER,GOOGLE_PROVIDER,verifiedFamilyProvider} from './family-auth-claims.mjs';
 import {INVITE_TTL_MS,formatInvitation,generateInvitationSecret,inviteSecretOk,parseInvitation,parseOwnerDeviceInvitation,formatOwnerDeviceInvitation} from './family-invite.mjs';
 const OWNER_DEVICE_GATE=true; // V15 release candidate: deploy only after approved matching Rules.
@@ -17,9 +17,14 @@ const familyOk=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{20,100}$/.test(x);
 const opOk=familyOk;
 const revOk=x=>Number.isSafeInteger(x)&&x>=0;
 const fingerprintOk=x=>typeof x==='string'&&/^[0-9A-F]{64}$/.test(x);
+export async function fingerprintLocalContext(text){
+ // A local recovery record contains multiple individually validated bundles.
+ // It is never sent as a Firestore document and is limited by local storage.
+ need(typeof text==='string'&&!!globalThis.crypto?.subtle,'crypto-unavailable');const digest=await globalThis.crypto.subtle.digest('SHA-256',new TextEncoder().encode(text));return [...new Uint8Array(digest)].map(n=>n.toString(16).padStart(2,'0')).join('').toUpperCase()
+}
 export async function fingerprintPayload(payload){
  need(typeof payload==='string'&&new TextEncoder().encode(payload).byteLength<=MAX_BUNDLE_BYTES,'payload-too-large');
- need(!!globalThis.crypto?.subtle,'crypto-unavailable');const digest=await globalThis.crypto.subtle.digest('SHA-256',new TextEncoder().encode(payload));return [...new Uint8Array(digest)].map(n=>n.toString(16).padStart(2,'0')).join('').toUpperCase()
+ return fingerprintLocalContext(payload)
 }
 export async function validateEnvelope(e){
  need(keys(e,['schema','revision','payload','authorUid','opId','fingerprint'])&&e.schema===1&&revOk(e.revision)&&e.revision>0&&uidOk(e.authorUid)&&opOk(e.opId)&&fingerprintOk(e.fingerprint),'invalid-envelope');
@@ -58,8 +63,8 @@ function makeAdapter({sdk,auth,db,projectId,allowSleep=true,managementEnabled=fa
  async function read(identity){const id=await recheck(identity),raw=getData(await sdk.getDocFromServer(refs(id.familyId).state));need(auth.currentUser?.uid===id.uid,'account-changed');const result=raw===null?{revision:0,bundle:null}:await validateEnvelope(raw);need(auth.currentUser?.uid===id.uid,'account-changed');noSleep(result.bundle);return result}
  // Realtime invalidation only: require a confirmed server snapshot; payload remains private to CAS read().
  async function watchState(identity,onRevision,onError=()=>{}){need(typeof sdk.onSnapshot==='function','watch-unavailable');const id=await recheck(identity);let live=true;const stop=sdk.onSnapshot(refs(id.familyId).state,{includeMetadataChanges:true},snap=>{if(!live)return;if(auth.currentUser?.uid!==id.uid){onError(fail('account-changed'));return}if(snap.metadata?.fromCache!==false||snap.metadata?.hasPendingWrites!==false)return;const data=getData(snap),rev=data===null?0:data.revision;if(!revOk(rev)||data!==null&&rev===0){onError(fail('invalid-envelope'));return}onRevision(rev)},err=>{if(live)onError(err)});return ()=>{if(live){live=false;stop()}}}
- async function commit({identity,baseRevision,bundle,opId}){
-  const id=await recheck(identity);need(revOk(baseRevision)&&baseRevision<Number.MAX_SAFE_INTEGER&&opOk(opId),'invalid-operation');
+ async function commit({identity,baseRevision,bundle,opId,expectedBaseFingerprint=null}){
+  const id=await recheck(identity);need(revOk(baseRevision)&&baseRevision<Number.MAX_SAFE_INTEGER&&opOk(opId)&&(expectedBaseFingerprint===null||fingerprintOk(expectedBaseFingerprint)),'invalid-operation');
   noSleep(bundle);const payload=encodeBundle(bundle),fingerprint=await fingerprintPayload(payload),paths=refs(id.familyId),receiptRef=at('familiesV1',id.familyId,'receipts',opId),memberRef=at('familyMemberships',id.uid);
   const localReceipt={schema:1,revision:baseRevision+1,authorUid:id.uid,opId,fingerprint};
   let result;try{result=await sdk.runTransaction(db,async tx=>{
@@ -69,6 +74,7 @@ function makeAdapter({sdk,auth,db,projectId,allowSleep=true,managementEnabled=fa
    const current=old===null?{revision:0,bundle:null}:await validateEnvelope(old);noSleep(current.bundle);
    if(prior!==null){need(receiptValid(prior)&&prior.authorUid===id.uid&&prior.opId===opId&&prior.revision===localReceipt.revision&&prior.fingerprint===fingerprint,'operation-reused');need(current.revision>=prior.revision,'invalid-receipt');return {status:'committed',revision:prior.revision,idempotent:true}}
    if(current.revision!==baseRevision)return {status:'conflict',remote:current};
+   need(expectedBaseFingerprint===null||current.fingerprint===expectedBaseFingerprint,'base-payload-mismatch');
    tx.set(paths.state,{...localReceipt,payload});tx.set(receiptRef,localReceipt);
    return {status:'committed',revision:localReceipt.revision,idempotent:false};
   })}catch(err){
@@ -82,7 +88,7 @@ function makeAdapter({sdk,auth,db,projectId,allowSleep=true,managementEnabled=fa
    await recheck(id);
    if(prior!==null){need(receiptValid(prior)&&prior.authorUid===id.uid&&prior.opId===opId&&prior.revision===localReceipt.revision&&prior.fingerprint===fingerprint,'operation-reused');need(current.revision>=prior.revision,'invalid-receipt');result={status:'committed',revision:prior.revision,idempotent:true}}
    else if(current.revision!==baseRevision)result={status:'conflict',remote:current};
-   else throw err
+   else {need(expectedBaseFingerprint===null||current.fingerprint===expectedBaseFingerprint,'base-payload-mismatch');throw err}
   }
   need(auth.currentUser?.uid===id.uid,'account-changed');return result;
  }

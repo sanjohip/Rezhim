@@ -53,7 +53,7 @@ function safeTransition(base,next){
  if(cur[0]!==old[0]&&old.length>1&&!old.slice(1).some((n,i)=>cur[i+1]===n))return false;
  return true;
 }
-function mergeTrusted(l,r,b,choices,conflict){
+function mergeTrusted(l,r,b,choices,conflict,{automatic=false,resolutions=[],settingsPreference='remote'}={}){
  const done=(s)=>validateTimeline(s,conflict);
  if(eq(l,r)||eq(l,b)||eq(r,b)){
   const next=eq(l,b)?r:l;
@@ -68,8 +68,20 @@ function mergeTrusted(l,r,b,choices,conflict){
   if(same(a,c))return a;if(same(a,old))return c;if(same(c,old))return a;
   conflict(path,a===absent?undefined:a,c===absent?undefined:c,'Одна отметка изменена на двух устройствах. Ни одна запись не удалена.');return a;
  };
- // Keep the existing explicit settings choice (not an archive overwrite).
+ // Keep explicit/manual settings choice unchanged. Automatic family sync
+ // can reconcile concurrent preference edits only with an exact common base
+ // and identical local/server cardinality. If both phones independently
+ // selected the same new shape, old array indices are not comparable: keep
+ // equal preferences and prefer the verified server for divergent fields
+ // (or a causally later local edit after acknowledgement). Event arrays and
+ // archive rows are never resolved this way. Preserve all originals first.
  let S=eq(l.S,r.S)||eq(r.S,b.S)?l.S:eq(l.S,b.S)?r.S:choices['sleep-settings']==='local'?l.S:choices['sleep-settings']==='remote'?r.S:null;
+ if(!S&&automatic&&l.S.win.length===r.S.win.length){
+  const sameShapeAsBase=l.S.win.length===b.S.win.length,both=[];
+  const setting=(a,c,old,path)=>{if(eq(a,c))return a;if(sameShapeAsBase){if(eq(c,old))return a;if(eq(a,old))return c}both.push(path);return settingsPreference==='local'?a:c};
+  S={win:l.S.win.map((v,i)=>setting(v,r.S.win[i],b.S.win[i],'win/'+i)),nap:l.S.nap.map((v,i)=>setting(v,r.S.nap[i],b.S.nap[i],'nap/'+i)),custom:setting(l.S.custom,r.S.custom,b.S.custom,'custom')};
+  resolutions.push({type:'sleep-settings',preference:settingsPreference,concurrentFields:both,...(!sameShapeAsBase?{baseShapeChanged:true}:{})});
+ }
  if(!S){conflict('sleep-settings',l.S,r.S,'Настройки сна изменены на двух устройствах.');S=l.S}
  const lm=new Map(l.AR.map(d=>[d.ev[0],d])),rm=new Map(r.AR.map(d=>[d.ev[0],d])),bm=new Map(b.AR.map(d=>[d.ev[0],d]));const AR=[];
  const key=b.ST.events[0];
@@ -129,10 +141,10 @@ function mergeTrusted(l,r,b,choices,conflict){
  }
  try{return done(validateSharedSleep({S,ST,AR}))}catch{conflict('sleep-history',l,r,'Объединённые отметки не образуют допустимый день.');return null}
 }
-export function mergeSharedSleep(local,remote,base=null,choices={}){
+export function mergeSharedSleep(local,remote,base=null,choices={},options={}){
  const states=[base,local,remote].filter(x=>x!==null).map(validateSharedSleep);if(!states.length)return {sleep:null,conflicts:[]};const l=local&&validateSharedSleep(local),r=remote&&validateSharedSleep(remote),b=base&&validateSharedSleep(base),conflicts=[],archive=new Map();
  function conflict(path,a,c,reason){conflicts.push({path,local:copy(a),remote:copy(c),reason,unresolvedSleep:path!=='sleep-settings'});}
- if(l&&r&&b){const merged=mergeTrusted(l,r,b,choices,conflict);return conflicts.length||!merged?{sleep:null,conflicts}:{sleep:validateSharedSleep(merged),conflicts:[]}}
+ if(l&&r&&b){const merged=mergeTrusted(l,r,b,choices,conflict,options);return conflicts.length||!merged?{sleep:null,conflicts}:{sleep:validateSharedSleep(merged),conflicts:[]}}
  for(const state of states)for(const d of state.AR){const id=d.ev[0];if(!archive.has(id))archive.set(id,d);else {const prior=archive.get(id),m=mergeArchive(prior,d);if(!m)conflict('sleep-archive/'+id,prior,d,'Один день архива содержит разные факты. Ни одна версия не удалена.');else archive.set(id,m)}}
  let S=l?.S||r?.S||b.S;if(l&&r&&!eq(l.S,r.S)){if(b&&eq(l.S,b.S))S=r.S;else if(b&&eq(r.S,b.S))S=l.S;else if(choices['sleep-settings']==='remote')S=r.S;else if(choices['sleep-settings']==='local')S=l.S;else conflicts.push({path:'sleep-settings',local:l.S,remote:r.S,base:b?.S,reason:'Выберите режим сна. Архивные факты не меняются.'})}
  const currents=states.map(x=>x.ST).filter(x=>x.events.length),ordered=currents.sort((a,b)=>a.events[0]-b.events[0]);let ST={events:[],over:{},nw:[],qw:[],nl:[]};

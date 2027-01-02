@@ -1,8 +1,8 @@
-import {PERSONAL_KEYS} from './family-bundle.mjs?v=20';
+import {PERSONAL_KEYS} from './family-bundle.mjs?v=21';
 import {hasPersonalWriteLock} from './personal-write-guard.mjs';
-import {productionFamilyAdapterStatus} from './family-firestore-adapter.mjs?v=20';
-import {authOnboardingStatus,createProductionAuthOnboarding} from './family-auth-onboarding.mjs?v=20';
-import {createFamilySyncController,FAMILY_AUTO_KEY,FAMILY_BASE_KEY,localFamilyStatus} from './family-sync-controller.mjs?v=20';
+import {productionFamilyAdapterStatus} from './family-firestore-adapter.mjs?v=21';
+import {authOnboardingStatus,createProductionAuthOnboarding} from './family-auth-onboarding.mjs?v=21';
+import {createFamilySyncController,FAMILY_AUTO_KEY,FAMILY_BASE_KEY,localFamilyStatus} from './family-sync-controller.mjs?v=21';
 import {ANONYMOUS_PROVIDER} from './family-auth-claims.mjs';
 import {parseInvitation,parseAnyInvitation,parseOwnerDeviceInvitation,parseInvitationURL,invitationURL} from './family-invite.mjs';
 const canManage=role=>['owner','owner-device'].includes(role);
@@ -191,13 +191,18 @@ export function mountFamilySync(host,{controller=null,status=productionFamilyAda
     section.append(el('p','family-sync-note','Обнаружена прежняя отправка. Повторять её вслепую нельзя. Все текущие записи и старая копия сохранены.'));
     if(r){
      const rows=r.differences||[],diagnostics={
-      'historical-remote-missing':'Р20-01 · Прежняя общая версия уже обновлена.',
-      'old-merge-unproved':'Р20-02 · Прежнее объединение не подтверждено.',
-      'local-fingerprint-changed':'Р20-03 · После прежней отправки появились новые локальные записи.',
-      'fresh-conflict':'Р20-04 · Текущие записи двух устройств отличаются несовместимо.',
-      'queued-sleep-unproved':'Р20-05 · В прежней копии есть отдельные отметки сна; заменять их нельзя.'
+      'historical-remote-missing':'Р21-01 · Прежняя общая версия уже обновлена.',
+      'old-merge-unproved':'Р21-02 · Прежнее объединение не подтверждено.',
+      'local-fingerprint-changed':'Р21-03 · После прежней отправки появились новые локальные записи.',
+      'fresh-conflict':'Р21-04 · Текущие записи двух устройств отличаются несовместимо.',
+      'queued-sleep-unproved':'Р21-05 · В прежней копии есть отдельные отметки сна; заменять их нельзя.',
+      'invalid-fresh-merge':'Р21-06 · Объединённые записи не прошли проверку формата.'
      },groups={foods:'Продукты',meals:'Приёмы пищи',week:'Меню недели',observations:'Наблюдения',introductions:'Ввод продуктов',schedule:'Распорядок',rotation:'Разнообразие',activities:'Семейные дела',sleep:'Сон и архив'};
      section.append(el('p','family-sync-note',diagnostics[r.diagnostics?.code]||'Прежняя отправка требует подтверждения.'));section.append(el('p','family-sync-note',r.ready?'Текущие версии можно безопасно объединить. Отличия прежней копии не будут автоматически перенесены в новый дневник: они сохранятся отдельным файлом.':r.mergeReady?'В прежней копии есть отдельные отметки сна. Их нельзя исключать из архива; можно скачать все три копии без изменений.':'Текущие версии тоже содержат конфликт. Синхронизация пока остановлена; можно скачать все три копии, ни одна не заменяется.'));
+     // The older queue delta is not a count of actual conflicts. Expose a
+     // content-free summary of actual merge blockers without serializing IDs,
+     // dates, food values, credentials or notes in the summary.
+     if(r.conflicts?.length){const summary=el('div','family-sync-note'),counts=new Map();for(const conflict of r.conflicts){const k=String(conflict.path||'').split('/')[0],name=k.startsWith('sleep')?('Сон и архив · '+({ 'sleep-settings':'настройки','sleep-events':'отметки','sleep-archive':'архивный день','sleep-history':'история','sleep-current':'текущий день','sleep-overlap':'пересечение','sleep-overlap-current':'пересечение'}[k]||'другие отметки')):groups[k]||'Другие записи';counts.set(name,(counts.get(name)||0)+1)}summary.append(el('strong','','Текущие конфликты: '+r.conflicts.length));for(const [name,count] of counts)summary.append(el('p','',name+': '+count));section.append(summary)}
      const delta=el('details','family-sync-version');delta.append(el('summary','','Отличия прежней отправки: '+rows.length));
      for(const d of rows){const row=el('div','family-sync-conflict'),group=String(d.path||'').split('/')[0];row.append(el('strong','',groups[group]||'Запись дневника'),details('Прежняя отправка',d.queued));if(r.mergeReady??r.ready)row.append(details('После пересчёта',d.fresh));else row.append(details('На этом устройстве',d.local),details('На другом устройстве (общая копия)',d.remote));delta.append(row)}section.append(delta);
      if(r.ready){

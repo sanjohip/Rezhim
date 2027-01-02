@@ -1,4 +1,4 @@
-import {familyActivationAvailable,productionFamilyActivation} from './family-activation.mjs?v=20';
+import {familyActivationAvailable,productionFamilyActivation} from './family-activation.mjs?v=21';
 import {ANONYMOUS_PROVIDER,EMAIL_PROVIDER,GOOGLE_PROVIDER,validFamilyUid,validEmail,verifiedFamilyProvider} from './family-auth-claims.mjs';
 import {parseAnyInvitation} from './family-invite.mjs';
 // Auth-only onboarding: no Firestore/RTDB, diary payloads, telemetry or app-owned credentials.

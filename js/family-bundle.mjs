@@ -1,4 +1,4 @@
-import {validateSharedSleep,mergeSharedSleep} from './family-sleep.mjs?v=20';
+import {validateSharedSleep,mergeSharedSleep} from './family-sleep.mjs?v=21';
 import {FAMILY_EPOCH_KEY} from './personal-write-guard.mjs';
 // V7 candidate client contract. Local-only pure validation/merge, no network or credentials.
 import {blank} from '../meals/model.mjs';
@@ -65,15 +65,30 @@ function mergeArray(path,local,remote,base,hasBase,pick,identity){
  const l=new Map(local.map(x=>[x[identity],x])),r=new Map(remote.map(x=>[x[identity],x])),b=new Map((base||[]).map(x=>[x[identity],x]));
  const ids=[...new Set([...l.keys(),...r.keys(),...b.keys()])].sort((a,b)=>a<b?-1:a>b?1:0);return ids.map(id=>pick(path+'/'+id,l.get(id),r.get(id),b.get(id),hasBase)).filter(x=>x!==undefined);
 }
-export function mergeBundles({local,remote,base=null,choices={}}){
- const l=validateBundle(local),r=validateBundle(remote),b=base===null?null:validateBundle(base),hasBase=!!b,conflicts=[];
+export function mergeBundles({local,remote,base=null,choices={},automatic=false,settingsPreference='remote'}){
+ const l=validateBundle(local),r=validateBundle(remote),b=base===null?null:validateBundle(base),hasBase=!!b,conflicts=[],resolutions=[];
  if(!isObject(choices))throw Error('Некорректный выбор конфликта');
  const linked=new Set([l,r,...(b?[b]:[])].flatMap(x=>x.meals.entries.flatMap(e=>[e.id,e.planId,typeof e.templateId==='string'?'meal-'+e.date+'-'+e.templateId:null]).filter(Boolean)));
  const noLock=x=>x&&{...x,locked:false};
  const metadata=x=>x&&({id:x.id,templateId:x.templateId,date:x.date,meal:x.meal,label:x.label});
  const derived=x=>x&&!x.manual&&['predicted','unknown'].includes(x.status);
  const calculated=x=>x&&!x.manual&&['actual','predicted','unknown','fixed'].includes(x.status);
+ // Narrow automatic resolution: one branch explicitly replaced an existing
+ // plan with exactly one new factual meal (stable planId/date/meal/time),
+ // the peer merely revised the obsolete plan's composition. Neither a
+ // genuine factual edit nor an independent deletion is silently resolved.
+ // The controller records both exact source snapshots before any mutation.
+ const replacedPlan=(old,edited,replacement,peer)=>{
+  if(!old||old.kind!=='plan'||!edited||edited.kind!=='plan'||equal(old,edited)||!equal({...edited,items:old.items,snapshot:old.snapshot},old))return false;
+  const refs=x=>x.meals.entries.filter(e=>e.planId===old.id);
+  if(refs(b).length||refs(peer).length)return false;
+  const related=refs(replacement);if(related.length!==1)return false;
+  const fact=related[0];return fact.kind==='actual'&&fact.id!==old.id&&!b.meals.entries.some(e=>e.id===fact.id)&&!peer.meals.entries.some(e=>e.id===fact.id)&&fact.date===old.date&&fact.meal===old.meal&&fact.time===old.time;
+ };
  const pick=(path,a,c,old,h=hasBase)=>{
+  if(automatic&&h&&path.startsWith('meals/')&&!own(choices,path)&&((a===undefined&&replacedPlan(old,c,l,r))||(c===undefined&&replacedPlan(old,a,r,l)))){
+   resolutions.push({type:'completed-plan',path});return undefined;
+  }
   if(path.startsWith('schedule-instance/')&&a&&c&&h){
    if(equal(noLock(a),noLock(c)))return {...clone(a),locked:a.locked||c.locked};
    if(old&&a.manual&&!c.manual&&equal(noLock(c),noLock(old)))return clone(a);
@@ -96,7 +111,7 @@ export function mergeBundles({local,remote,base=null,choices={}}){
   return chooseRecord(path,a,c,old,h,choices,conflicts);
  };
  const arr=(path,a,c,old,id='id')=>mergeArray(path,a,c,old,hasBase,pick,id);
- const sleepResult=mergeSharedSleep(l.sleep,r.sleep,b?.sleep??null,choices);conflicts.push(...sleepResult.conflicts);
+ const sleepResult=mergeSharedSleep(l.sleep,r.sleep,b?.sleep??null,choices,{automatic,resolutions,settingsPreference});conflicts.push(...sleepResult.conflicts);
  const candidate={version:1,meals:{version:1,foods:arr('foods',l.meals.foods,r.meals.foods,b?.meals.foods),entries:arr('meals',l.meals.entries,r.meals.entries,b?.meals.entries),templates:Object.fromEntries(Object.keys(l.meals.templates).map(k=>[k,pick('meal-template/'+k,l.meals.templates[k],r.meals.templates[k],b?.meals.templates[k])]))},
  week:{version:1,favorites:arr('favorites',l.week.favorites,r.week.favorites,b?.week.favorites),shopping:arr('shopping',l.week.shopping,r.week.shopping,b?.week.shopping,'week')},
  observations:{version:1,records:arr('observations',l.observations.records,r.observations.records,b?.observations.records)},introductions:{version:1,records:arr('introductions',l.introductions.records,r.introductions.records,b?.introductions.records)},
@@ -105,7 +120,7 @@ export function mergeBundles({local,remote,base=null,choices={}}){
  rotation:pick('rotation',l.rotation,r.rotation,b?.rotation),activities:pick('activities',l.activities,r.activities,b?.activities),
  sleep:sleepResult.sleep};
  if(conflicts.length)return {status:'conflict',conflicts,bundle:null};
- try{return {status:'ready',conflicts:[],bundle:validateBundle(candidate)}}catch(err){return {status:'invalid-merge',conflicts:[],bundle:null,reason:err.message}}
+ try{return {status:'ready',conflicts:[],bundle:validateBundle(candidate),...(resolutions.length?{resolutions}:{})}}catch(err){return {status:'invalid-merge',conflicts:[],bundle:null,reason:err.message}}
 }
 // Explicit local apply only after user backup + confirmed preview. Compare exact originally read
 // raw keys, avoid touching demo/legacy sync/reminder, and roll back only our own values.

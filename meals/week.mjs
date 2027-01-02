@@ -1,5 +1,5 @@
 import {personalStorage,withEditorWriteLock} from '../js/personal-write-guard.mjs';
-import {createRotationController,readRotation} from './rotation-ui.mjs?v=20';
+import {createRotationController,readRotation} from './rotation-ui.mjs?v=21';
 import {allowedAtMeal,validateMealItems} from './rotation.mjs';
 import {uid,localDate,shiftDate,isDate,meals,groups,known,entryAtoms,suggestions,snapshot,defaultTimes} from './model.mjs';
 const KEY='rezhim-meals-week-v1',safeId=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(x);

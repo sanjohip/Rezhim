@@ -1,7 +1,7 @@
 import {PERSONAL_WRITE_LOCK} from './personal-write-guard.mjs';
-import {capturePersonalBundle,validateBundle,encodeBundle,decodeBundle,mergeBundles,bundleSummary,applyBundleLocal,PERSONAL_KEYS,emptyBundle} from './family-bundle.mjs?v=20';
-import {fingerprintPayload} from './family-firestore-adapter.mjs?v=20';
-import {recoverLegacyPending} from './family-pending-legacy-v19.mjs?v=20';
+import {capturePersonalBundle,validateBundle,encodeBundle,decodeBundle,mergeBundles,bundleSummary,applyBundleLocal,PERSONAL_KEYS,emptyBundle} from './family-bundle.mjs?v=21';
+import {fingerprintPayload,fingerprintLocalContext} from './family-firestore-adapter.mjs?v=21';
+import {recoverLegacyPending} from './family-pending-legacy-v19.mjs?v=21';
 export const FAMILY_AUTO_KEY='rezhim-family-auto-v1';
 export const FAMILY_PENDING_KEY='rezhim-family-pending-v1',FAMILY_BASE_KEY='rezhim-family-base-v1';
 const AUTO_CHECKPOINT='rezhim-family-auto-backup-v1';
@@ -25,6 +25,10 @@ function readLocal(storage,key,kind){return checkStored(storage.getItem(key),kin
 // Local-only historical status. Never implies current access or automatic sync.
 export function localFamilyStatus(storage){try{const base=readLocal(storage,FAMILY_BASE_KEY,'base');if(!base?.savedAt)return {kind:'local',savedAt:null};const {bundle}=capturePersonalBundle(storage,{includeSleep:base.payload&&decodeBundle(base.payload).sleep!==null,allowPausedLegacy:true});const changed=encodeBundle(bundle)!==base.payload||storage.getItem(FAMILY_PENDING_KEY)!==null;return {kind:changed?'dirty':'saved',savedAt:base.savedAt}}catch{return {kind:'local',savedAt:null}}}
 function exactStore(storage,key,data){const encoded=JSON.stringify(data);storage.setItem(key,encoded);if(storage.getItem(key)!==encoded)throw Error('Не удалось подтвердить локальное сохранение.');return encoded}
+// Immutable, exact, deduplicated local checkpoint. Never overwrite an
+// earlier policy resolution; inability to persist blocks the action.
+async function immutablePolicyBackup(storage,data){const encoded=JSON.stringify(data),key='rezhim-family-auto-resolved-v21-'+await fingerprintLocalContext(encoded),old=storage.getItem(key);if(old!==null&&old!==encoded)throw Error('Не удалось подтвердить отдельную резервную копию.');if(old===null)storage.setItem(key,encoded);if(storage.getItem(key)!==encoded)throw Error('Не удалось подтвердить резервную копию исходных записей.');return key}
+function policyContext({identity,base,local,guard,remote,revision,result,resolutions}){return {version:1,identity:{uid:identity.uid,familyId:identity.familyId,role:identity.role},base,local,guard,remote,revision,result,resolutions}}
 const withSleep=b=>({...b,sleep:null});
 const ensureNoSleep=b=>{if(b?.sleep!==null&&b?.sleep!==undefined)throw Error('Сон хранится отдельно. Семейный дневник питания не принимает записи сна.');return b};
 function backupShape(b){return {format:'rasporyadok-v6',version:6,mode:'personal',data:b.meals,week:b.week,observations:b.observations,rotation:b.rotation,introductions:b.introductions,schedule:b.schedule,activities:b.activities,...(b.sleep!==null?{sleep:b.sleep}:{})}}
@@ -52,7 +56,7 @@ export function createFamilySyncController({adapter,storage,onChange=()=>{},onDa
  function clearAccess(){clearLegacyReview();lastSuccessfulAt=null;autoRequested=null;autoOperation=false;identity=null;preview=null;backupGenerated=false;remoteBackupGenerated=false;pendingBackupRaw=null;syncedRevision=null;managed=null;managementError=''}
  function stopAccess(err){clearAccess();return set('error',humanError(err))}
  async function run(fn,failPhase='error'){if(busy)return view();busy=true;publish();try{return await fn()}catch(err){return lostAccess(err)?stopAccess(err):set(['unavailable','network-request-failed','auth/network-request-failed'].includes(denialCode(err))?'offline':failPhase,humanError(err))}finally{busy=false;publish()}}
- function humanError(e){const code=denialCode(e);return ({'sign-in-required':'Войдите своей подтверждённой учётной записью.','verified-google-required':'Нужна подтверждённая учётная запись для этого проекта.','owner-google-required':'Владельцу необходимо войти через Google.','not-a-member':'Эта учётная запись пока не добавлена в семейный дневник.','family-disabled':'Семейный доступ отключён.','account-changed':'Учётная запись изменилась. Отправка остановлена.','account-or-family-changed':'Учётная запись или семья изменились.','production-unverified':'Серверная настройка ещё не подтверждена.','permission-denied':'Нет доступа к семейному дневнику. Свяжитесь с владельцем.','unauthenticated':'Вход не подтверждён. Проверьте учётную запись снова.','auth/user-token-expired':'Срок входа истёк. Проверьте учётную запись снова.','auth/user-disabled':'Учётная запись отключена.','auth/invalid-user-token':'Вход не подтверждён. Проверьте учётную запись снова.','auth/user-not-found':'Учётная запись недоступна.','owner-required':'Управление доступно только владельцу.','unavailable':'Нет связи с сервером. Локальные записи сохранены.'}[code]||(String(e?.message||'').includes('локальн')||String(e?.message||'').includes('дневник')||String(e?.message||'').includes('запис')||String(e?.message||'').includes('резерв')||String(e?.message||'').includes('перенос')||String(e?.message||'').includes('семей')?e.message:'Синхронизация не завершена. Локальные записи не удалены.'))}
+ function humanError(e){const code=denialCode(e);return ({'sign-in-required':'Войдите своей подтверждённой учётной записью.','verified-google-required':'Нужна подтверждённая учётная запись для этого проекта.','owner-google-required':'Владельцу необходимо войти через Google.','not-a-member':'Эта учётная запись пока не добавлена в семейный дневник.','family-disabled':'Семейный доступ отключён.','account-changed':'Учётная запись изменилась. Отправка остановлена.','account-or-family-changed':'Учётная запись или семья изменились.','production-unverified':'Серверная настройка ещё не подтверждена.','base-payload-mismatch':'Общая версия изменилась без нового номера. Исходные копии сохранены.','permission-denied':'Нет доступа к семейному дневнику. Свяжитесь с владельцем.','unauthenticated':'Вход не подтверждён. Проверьте учётную запись снова.','auth/user-token-expired':'Срок входа истёк. Проверьте учётную запись снова.','auth/user-disabled':'Учётная запись отключена.','auth/invalid-user-token':'Вход не подтверждён. Проверьте учётную запись снова.','auth/user-not-found':'Учётная запись недоступна.','owner-required':'Управление доступно только владельцу.','unavailable':'Нет связи с сервером. Локальные записи сохранены.'}[code]||(String(e?.message||'').includes('локальн')||String(e?.message||'').includes('дневник')||String(e?.message||'').includes('запис')||String(e?.message||'').includes('резерв')||String(e?.message||'').includes('перенос')||String(e?.message||'').includes('семей')?e.message:'Синхронизация не завершена. Локальные записи не удалены.'))}
  async function connect({interactive=false}={}){return run(async()=>{clearLegacyReview();lastSuccessfulAt=null;preview=null;backupGenerated=false;remoteBackupGenerated=false;pendingBackupRaw=null;syncedRevision=null;managed=null;managementError='';identity=null;set('checking');identity=interactive?await adapter.signIn():await adapter.verifiedIdentity();
  // V17 sometimes removed opt-in during manual reconciliation. A verified,
  // previously saved same-family base permits the owner's requested migration;
@@ -61,7 +65,7 @@ export function createFamilySyncController({adapter,storage,onChange=()=>{},onDa
  const p=pending();if(p&&!same(identity,p))return set('pending-other-family','В этом браузере есть ожидающая отправка другой учётной записи. Она не будет отправлена.');if(p)return set('pending','Есть ожидающая отправка. Записи сохранены.');return set('signed-in','Вход и членство подтверждены. Сначала сравните записи.')})}
  async function recheck(){try{const next=await adapter.verifiedIdentity();if(!same(identity,next))throw Object.assign(Error('Учётная запись или семья изменилась. Отправка остановлена.'),{code:'account-or-family-changed'});return next}catch(err){if(lostAccess(err))stopAccess(err);throw err}}
  function rebuild(){const p=preview;if(!p.remote.bundle){if(sleepEnabled){const check=mergeBundles({local:p.local.bundle,remote:emptyBundle(),base:p.base,choices:p.choices});if(check.conflicts.some(c=>c.path.startsWith('sleep'))){p.merge={status:'conflict',conflicts:check.conflicts.filter(c=>c.path.startsWith('sleep')),bundle:null};return}}p.merge={status:'ready',bundle:clone(p.local.bundle),conflicts:[]};return}
- const b=p.base,l=p.local.bundle,r=p.remote.bundle;p.merge=mergeBundles({local:l,remote:r,base:b,choices:p.choices});
+ const b=p.base,l=p.local.bundle,r=p.remote.bundle;p.merge=mergeBundles({local:l,remote:r,base:b,choices:p.choices,automatic:p.origin==='auto'});
  }
  function checkSleep(){if(sleepEnabled&&!sleepReady())throw Error('Локальные записи сна не подтверждены. Сначала восстановите или сохраните их и обновите страницу.')}
  async function prepare({includeSleep=sleepEnabled}={}){return run(async()=>{if(includeSleep&&!sleepEnabled)throw Error('Сон синхронизируется отдельно.');if(sleepEnabled&&!includeSleep)throw Error('Семейный дневник должен включать сон.');checkSleep();await recheck();if(pending())throw Error('Сначала завершите или отмените ожидающую отправку после резервной копии.');set('checking');const local=capturePersonalBundle(storage,{includeSleep,allowPausedLegacy:sleepEnabled}),remote=await adapter.read(identity),prior=lastBase();if(!sleepEnabled){ensureNoSleep(remote.bundle);if(prior)ensureNoSleep(decodeBundle(prior.payload));}if(prior&&prior.revision>remote.revision)throw Error('Семейная версия неожиданно устарела. Нужна проверка; отправка остановлена.');
@@ -103,7 +107,13 @@ export function createFamilySyncController({adapter,storage,onChange=()=>{},onDa
    else if(cp.version!==1||prior.revision>q.baseRevision)return null;
    const local=decodeBundle(cp.local),remote=decodeBundle(cp.remote),base=decodeBundle(cp.version===2?cp.base:prior.payload);
    if(await fingerprintPayload(cp.local)!==q.localFingerprint)return null;
-   const m=mergeBundles({local,remote,base});if(m.status!=='ready'||encodeBundle(m.bundle)!==q.payload)return null;
+   if(cp.mergeVersion!==undefined&&cp.mergeVersion!==21)return null;
+   const m=mergeBundles({local,remote,base,automatic:cp.mergeVersion===21});if(m.status!=='ready'||encodeBundle(m.bundle)!==q.payload)return null;
+   if(cp.mergeVersion===21&&m.resolutions?.length){
+    const expected=JSON.stringify(policyContext({identity,base:cp.base,local:cp.local,guard:cp.raw,remote:cp.remote,revision:cp.revision,result:q.payload,resolutions:m.resolutions}));
+    const key='rezhim-family-auto-resolved-v21-'+await fingerprintLocalContext(expected);
+    if(cp.policyBackupKey!==key||storage.getItem(key)!==expected)return null;
+   }
    return {cp,local,remote,base};
   }catch{return null}
  }
@@ -130,7 +140,7 @@ export function createFamilySyncController({adapter,storage,onChange=()=>{},onDa
   }));
   return {view:v,backup};
  }
- function preserveQueue(q,raw,proof){const key='rezhim-family-auto-recovery-v1-'+q.opId;exactStore(storage,key,{version:1,pending:raw,checkpoint:proof.cp});if(storage.getItem(FAMILY_PENDING_KEY)!==raw)throw Error('Ожидающая отправка изменилась.');storage.removeItem(FAMILY_PENDING_KEY);}
+ async function preserveQueue(q,raw,proof){const prefix='rezhim-family-auto-recovery-v1-'+q.opId,data={version:1,pending:raw,checkpoint:proof.cp},encoded=JSON.stringify(data),old=storage.getItem(prefix);const key=old===null||old===encoded?prefix:prefix+'-'+await fingerprintLocalContext(encoded);const existing=storage.getItem(key);if(existing!==null&&existing!==encoded)throw Error('Не удалось подтвердить отдельную резервную копию ожидающей отправки.');if(existing===null)exactStore(storage,key,data);if(storage.getItem(key)!==encoded||storage.getItem(FAMILY_PENDING_KEY)!==raw)throw Error('Ожидающая отправка изменилась.');storage.removeItem(FAMILY_PENDING_KEY);}
  async function recoverAuto(q,raw,prior){
   const proof=await autoProof(q,prior);
   if(!proof){
@@ -140,8 +150,10 @@ export function createFamilySyncController({adapter,storage,onChange=()=>{},onDa
   }
   clearLegacyReview();let local=capturePersonalBundle(storage,{includeSleep:true,allowPausedLegacy:true}),remote=await adapter.read(identity);
   if(!remote.bundle||remote.revision<prior.revision)return {done:true,view:set('conflict','Общая версия отсутствует или устарела. Записи сохранены.')};
+  const verifiedPayload=encodeBundle(remote.bundle);
+  if(remote.revision===prior.revision&&verifiedPayload!==prior.payload||remote.revision===q.baseRevision&&verifiedPayload!==proof.cp.remote)return {done:true,view:set('conflict','Общая версия изменилась без нового номера. Исходные копии сохранены.')};
   let result;
-  const req={identity,baseRevision:q.baseRevision,bundle:decodeBundle(q.payload),opId:q.opId};
+  const req={identity,baseRevision:q.baseRevision,bundle:decodeBundle(q.payload),opId:q.opId,expectedBaseFingerprint:await fingerprintPayload(proof.cp.remote)};
   if(await fingerprintPayload(encodeBundle(local.bundle))===q.localFingerprint&&localStillMatches(storage,local.guard)){
    await recheck();if(storage.getItem(FAMILY_PENDING_KEY)!==raw||!localStillMatches(storage,local.guard))return {done:true,view:set('deferred','Записи изменились. Автоматически повторим проверку.')};
    if(proof.cp.version===2&&proof.cp.attempted===false){proof.cp.attempted=true;exactStore(storage,AUTO_CHECKPOINT,proof.cp)}
@@ -164,7 +176,7 @@ export function createFamilySyncController({adapter,storage,onChange=()=>{},onDa
    }
   }else return {done:true,view:set('pending','Ожидающая отправка и новые записи сохранены.')};
   if(result.status==='conflict'){
-   await recheck();preserveQueue(q,raw,proof);return {done:false};
+   await recheck();await preserveQueue(q,raw,proof);return {done:false};
   }
   if(result.status!=='committed'||result.revision!==q.baseRevision+1)throw Error('Неверный ответ сервера семейного дневника.');
   remote=await adapter.read(identity);
@@ -173,16 +185,20 @@ export function createFamilySyncController({adapter,storage,onChange=()=>{},onDa
   // then merge newer server revisions using the acknowledged operation as
   // their common ancestor. Never overwrite new local edits.
   local=capturePersonalBundle(storage,{includeSleep:true,allowPausedLegacy:true});
-  const sent=decodeBundle(q.payload),first=mergeBundles({local:local.bundle,remote:sent,base:proof.local});
+  const sent=decodeBundle(q.payload),first=mergeBundles({local:local.bundle,remote:sent,base:proof.local,automatic:true,settingsPreference:'local'});
   if(first.status!=='ready')return {done:true,view:set('conflict','Новые локальные записи пересекаются с отправкой; обе копии сохранены.')};
-  const merged=mergeBundles({local:first.bundle,remote:remote.bundle,base:sent});
+  const merged=mergeBundles({local:first.bundle,remote:remote.bundle,base:sent,automatic:true});
   if(merged.status!=='ready')return {done:true,view:set('conflict','Новые локальные и общие записи пересекаются; обе копии сохранены.')};
   const payload=encodeBundle(merged.bundle),remotePayload=encodeBundle(remote.bundle),changed=payload!==encodeBundle(local.bundle);
   if(changed&&!autoReady())return {done:true,view:set('deferred','Есть общие изменения. Сверка возобновится после закрытия редактора.')};
   await recheck();checkSleep();
   if(!localStillMatches(storage,local.guard)||storage.getItem(FAMILY_PENDING_KEY)!==raw)return {done:true,view:set('deferred','Есть новые сохранённые записи. Автоматически повторим проверку.')};
   if(changed){
-   exactStore(storage,'rezhim-family-auto-rebase-v1-'+makeId(),{version:1,local:encodeBundle(local.bundle),remote:remotePayload,pending:raw,checkpoint:proof.cp});
+   const rebaseBackup={version:1,local:encodeBundle(local.bundle),remote:remotePayload,pending:raw,checkpoint:proof.cp};
+   if(first.resolutions?.length||merged.resolutions?.length){
+    await immutablePolicyBackup(storage,{...rebaseBackup,identity:{...identity},guard:local.guard,revision:remote.revision,first:encodeBundle(first.bundle),result:payload,resolutions:[...(first.resolutions??[]),...(merged.resolutions??[])]});
+    await recheck();checkSleep();if(!localStillMatches(storage,local.guard)||storage.getItem(FAMILY_PENDING_KEY)!==raw||!autoReady())return {done:true,view:set('deferred','Записи изменились. Автоматически повторим проверку.')};
+   }else exactStore(storage,'rezhim-family-auto-rebase-v1-'+makeId(),rebaseBackup);
    applyBundleLocal(storage,merged.bundle,{guard:local.guard,backupConfirmed:true,allowSleep:true,allowPausedLegacy:true,trustedSleepBase:proof.local.sleep,skipUnchanged:true});
   }
   exactStore(storage,FAMILY_BASE_KEY,{version:1,...identity,revision:remote.revision,payload:remotePayload,savedAt:Date.now()});
@@ -202,6 +218,7 @@ export function createFamilySyncController({adapter,storage,onChange=()=>{},onDa
     if(queued){const recovered=await recoverAuto(queued,raw,prior);if(recovered.done)return recovered.view;continue}
     clearLegacyReview();const local=capturePersonalBundle(storage,{includeSleep:true,allowPausedLegacy:true}),remote=await adapter.read(identity);
     if(!remote.bundle||remote.revision<prior.revision)return set('conflict','Общая версия отсутствует или устарела. Автоматическая отправка остановлена.');
+    if(remote.revision===prior.revision&&encodeBundle(remote.bundle)!==prior.payload)return set('conflict','Общая версия изменилась без нового номера. Исходные копии сохранены.');
     // Keep an automatically produced review retryable, but only for a
     // different saved local snapshot or a different confirmed remote revision.
     // User-selected/manual review and downloaded backup context stay frozen.
@@ -215,6 +232,11 @@ export function createFamilySyncController({adapter,storage,onChange=()=>{},onDa
     if(payload===localPayload&&payload===remotePayload&&remote.revision===prior.revision){preview=null;lastSuccessfulAt=Date.now();syncedRevision=remote.revision;return set('synced','Изменений нет. Общая версия подтверждена.')}
     autoOperation=true;
     try{
+     let policyBackupKey=null;
+     if(preview.merge.resolutions?.length){
+      policyBackupKey=await immutablePolicyBackup(storage,policyContext({identity,base:prior.payload,local:localPayload,guard:local.guard,remote:remotePayload,revision:remote.revision,result:payload,resolutions:preview.merge.resolutions}));
+      await recheck();checkSleep();if(!localStillMatches(storage,local.guard)||pending()||payload!==localPayload&&!autoReady())return set('deferred','Записи изменились. Автоматически повторим проверку.');
+     }
      if(payload===remotePayload){
       exactStore(storage,AUTO_CHECKPOINT,{version:1,local:localPayload,raw:local.guard,remote:remotePayload,revision:remote.revision});
       const latest=await adapter.read(identity);if(!latest.bundle||latest.revision!==remote.revision||encodeBundle(latest.bundle)!==payload)continue;
@@ -223,7 +245,7 @@ export function createFamilySyncController({adapter,storage,onChange=()=>{},onDa
      }
      const q={version:1,...identity,baseRevision:remote.revision,opId:makeId(),payload,localFingerprint:await fingerprintPayload(localPayload),includeSleep:true};
      await recheck();checkSleep();if(!localStillMatches(storage,local.guard)||pending()||payload!==localPayload&&!autoReady())return set('deferred','Записи изменились. Автоматически повторим проверку.');
-     exactStore(storage,AUTO_CHECKPOINT,{version:2,...identity,opId:q.opId,base:prior.payload,local:localPayload,raw:local.guard,remote:remotePayload,revision:remote.revision,attempted:false});
+     exactStore(storage,AUTO_CHECKPOINT,{version:2,...identity,opId:q.opId,base:prior.payload,local:localPayload,raw:local.guard,remote:remotePayload,revision:remote.revision,attempted:false,mergeVersion:21,...(policyBackupKey?{policyBackupKey}:{})});
      const durable=exactStore(storage,FAMILY_PENDING_KEY,q);
      const recovered=await recoverAuto(q,durable,prior);if(recovered.done)return recovered.view;
     }finally{autoOperation=false}
