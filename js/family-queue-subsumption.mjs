@@ -1,7 +1,7 @@
 // Additional conservative proof for releasing an unproven historical queue.
 // Exact per-record compatibility supplements the general three-way merge:
 // derived time/lock heuristics are not evidence that a queued value was saved.
-import {canonicalJson,encodeBundle,mergeBundles,validateBundle} from './family-bundle.mjs?v=22';
+import {canonicalJson,encodeBundle,mergeBundles,validateBundle} from './family-bundle.mjs?v=23';
 const same=(a,b)=>a===undefined||b===undefined?a===b:canonicalJson(a)===canonicalJson(b);
 const map=(rows,key)=>{const m=new Map();for(const row of rows){const id=row[key];if(id===undefined||m.has(id))throw Error('ambiguous key');m.set(id,row)}return m};
 function atoms(q,f,b,key){

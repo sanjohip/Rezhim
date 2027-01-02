@@ -1,10 +1,10 @@
 // Recover a historical durable queue without replaying its potentially stale payload.
 // This helper is called only under the controller's exclusive personal-write lock.
-import {capturePersonalBundle,encodeBundle,decodeBundle,mergeBundles,PERSONAL_KEYS,canonicalJson} from './family-bundle.mjs?v=22';
+import {capturePersonalBundle,encodeBundle,decodeBundle,mergeBundles,PERSONAL_KEYS,canonicalJson} from './family-bundle.mjs?v=23';
 import {mergeBundles as merge17} from './family-bundle-proof-v17.mjs';
 import {mergeBundles as merge18} from './family-bundle-proof-v18.mjs';
-import {fingerprintPayload,fingerprintLocalContext} from './family-firestore-adapter.mjs?v=22';
-import {queueContained,queuedSleepContained,queuedSettingsOnlyContained} from './family-queue-subsumption.mjs?v=22';
+import {fingerprintPayload,fingerprintLocalContext} from './family-firestore-adapter.mjs?v=23';
+import {queueContained,queuedSleepContained,queuedSettingsOnlyContained} from './family-queue-subsumption.mjs?v=23';
 const PENDING='rezhim-family-pending-v1',BASE='rezhim-family-base-v1',CP='rezhim-family-auto-backup-v1';
 const same=(a,b)=>a?.uid===b?.uid&&a?.familyId===b?.familyId&&a?.role===b?.role;
 const capture=storage=>capturePersonalBundle(storage,{includeSleep:true,allowPausedLegacy:true});
