@@ -1,4 +1,4 @@
-import {validateSharedSleep,mergeSharedSleep} from './family-sleep.mjs?v=21';
+import {validateSharedSleep,mergeSharedSleep} from './family-sleep.mjs?v=22';
 import {FAMILY_EPOCH_KEY} from './personal-write-guard.mjs';
 // V7 candidate client contract. Local-only pure validation/merge, no network or credentials.
 import {blank} from '../meals/model.mjs';

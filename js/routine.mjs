@@ -1,8 +1,8 @@
-import {FAMILY_BASE_KEY,FAMILY_PENDING_KEY} from './family-sync-controller.mjs?v=21';
+import {FAMILY_BASE_KEY,FAMILY_PENDING_KEY} from './family-sync-controller.mjs?v=22';
 import {personalStorage,FAMILY_EPOCH_KEY,withEditorWriteLock} from './personal-write-guard.mjs';
-import {createActivityController} from './next-activity.mjs?v=21';
+import {createActivityController} from './next-activity.mjs?v=22';
 import {mountWeeklyAnalytics} from './weekly-analytics.mjs';
-import {mountFamilySync} from './family-sync-ui.mjs?v=21';
+import {mountFamilySync} from './family-sync-ui.mjs?v=22';
 import {emptySchedule,validateSchedule,validateTemplate,calculateInstances,combineTimeline,setManualInstance,localDate,wallTime} from './meal-schedule.mjs';
 import {validate as validateMeals,meals} from '../meals/model.mjs';
 const editorStorage=personalStorage();
@@ -22,7 +22,7 @@ function showFamilySettings(){switchSection('settings');$('familyQuickStatus').s
 let familyUi=null;
 function renderFoodFamilyStatus(){familyUi?.renderStatus?.()}
 function sendFoodPage(type){const frame=$('mealsFrame');if(frameLoaded&&origin!=='null')frame.contentWindow?.postMessage({channel:'rezhim-meals-v1',type},origin)}
-function applySection(section,admin=false){if(!['routine','food','settings'].includes(section))return;activeSection=section;foodAdmin=admin;$('app-shell').dataset.section=section;$('app-shell').dataset.foodAdmin=String(admin);$('routineSection').hidden=section==='food'||admin;$('foodSection').hidden=section!=='food'&&!admin;for(const name of ['routine','food','settings'])$('app-tab-'+name).setAttribute('aria-selected',String(name===section));$('routine-day-tabs').hidden=section==='settings';$('familyQuickCompact').hidden=section==='settings';if(section==='food'||admin){renderFoodFamilyStatus();const frame=$('mealsFrame');if(!frame.getAttribute('src'))frame.src='meals/index.html?v=21';else{dispatchOpen();sendFoodPage(admin?'settings':'food-view');sendFoodPage('visible')}}window.scrollTo(0,0)}
+function applySection(section,admin=false){if(!['routine','food','settings'].includes(section))return;activeSection=section;foodAdmin=admin;$('app-shell').dataset.section=section;$('app-shell').dataset.foodAdmin=String(admin);$('routineSection').hidden=section==='food'||admin;$('foodSection').hidden=section!=='food'&&!admin;for(const name of ['routine','food','settings'])$('app-tab-'+name).setAttribute('aria-selected',String(name===section));$('routine-day-tabs').hidden=section==='settings';$('familyQuickCompact').hidden=section==='settings';if(section==='food'||admin){renderFoodFamilyStatus();const frame=$('mealsFrame');if(!frame.getAttribute('src'))frame.src='meals/index.html?v=22';else{dispatchOpen();sendFoodPage(admin?'settings':'food-view');sendFoodPage('visible')}}window.scrollTo(0,0)}
 window.rezhimRoutineViewChanged=v=>applySection(v==='set'?'settings':'routine');
 function switchSection(section){if(section==='settings'){$('tab-set').click();return}if(section==='routine'){$('tab-today').click();return}if(section==='food')applySection('food')}
 function showFoodSettings(){applySection('settings',true)}
