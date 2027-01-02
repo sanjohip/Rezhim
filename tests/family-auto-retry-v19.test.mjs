@@ -76,3 +76,40 @@ test('rolled device with updated common base accepts later correction from offli
  await cb.autoSync();assert.equal(cb.view().phase,'synced');assert.equal(a.revision,3);assert.equal(read(sb,'sleep').AR[0].ev[1],T+H+120000);assert.equal(read(sb,'sleep').AR.length,47);
  await ca.autoSync();assert.equal(ca.view().phase,'synced');assert.equal(read(sa,'sleep').AR[0].ev[1],T+H+120000);assert.deepEqual(read(sa,'sleep'),read(sb,'sleep'));assert.deepEqual(read(sa,'sleep').AR.slice(1),base.sleep.AR);assert.equal(sa.getItem(FAMILY_PENDING_KEY),null);assert.equal(sb.getItem(FAMILY_PENDING_KEY),null);assert([...sa.m.keys()].some(k=>k.startsWith('rezhim-sleep-pre-family-v1-')));
 });
+async function staleQueueV20({unique=false,changedLocal=false,latestConflict=false,uniqueArchive=false}={}){
+ const b=validateBundle(fixture()),a=server(b),s=storage(OWNER,b);
+ mutate(s,x=>{x.meals=meal(x,'local-before-q').meals});
+ const cap=capturePersonalBundle(s,{includeSleep:true,allowPausedLegacy:true}),remoteOld=meal(copy(b),'peer-old');
+ const peer=a.adapter(PARTNER);await peer.commit({identity:PARTNER,baseRevision:1,opId:'peer_old_synthetic_operation',bundle:remoteOld});
+ let qbundle=mergeBundles({local:cap.bundle,remote:remoteOld,base:b}).bundle;
+ if(unique)qbundle=meal(qbundle,'queue-only');
+ if(uniqueArchive){const last=qbundle.sleep.AR.at(-1);qbundle.sleep.AR.push({...copy(last),ev:last.ev.map(t=>t-DAY),nightEnd:last.nightEnd-DAY})}
+ if(latestConflict){remoteOld.meals.entries.push({...cap.bundle.meals.entries[0],note:'Different actual current facts'});}
+ const latest=meal(copy(remoteOld),'peer-latest');await peer.commit({identity:PARTNER,baseRevision:2,opId:'peer_latest_synthetic_operation',bundle:latest});
+ const q={version:1,...OWNER,baseRevision:2,opId:'old_pending_synthetic_operation',payload:encodeBundle(qbundle),localFingerprint:await fingerprintPayload(encodeBundle(cap.bundle)),includeSleep:true},raw=JSON.stringify(q);s.setItem(FAMILY_PENDING_KEY,raw);
+ if(changedLocal)mutate(s,x=>{x.meals=meal(x,'new-local-while-waiting').meals});
+ const c=ctl(a,OWNER,s);await c.connect();return {b,a,s,c,raw};
+}
+test('V20 exact user legacy reason (prior 1, missing old remote 2, latest 3) safe-contained automatic recovery, including new local saves',async()=>{
+ for(const changedLocal of [false,true]){
+ const {a,s,c,raw}=await staleQueueV20({changedLocal});await c.autoSync();assert.equal(c.view().phase,'synced');assert.equal(a.revision,4);assert.equal(s.getItem(FAMILY_PENDING_KEY),null);assert.equal(a.bundle.sleep.AR.length,46);assert.deepEqual(a.bundle.meals.entries.map(e=>e.id).sort(),['local-before-q','peer-old','peer-latest',...(changedLocal?['new-local-while-waiting']:[])].sort());const saved=JSON.parse([...s.m].find(([k])=>k.startsWith('rezhim-family-legacy-recovery-v19-'))[1]);assert.equal(saved.pending,raw);assert.equal(saved.proof,'strict-contained');
+ }
+});
+test('V20 queued-only meal not discarded automatically; explicit current-data recompute only with current exact preview and all three snapshots retained',async()=>{
+ const {a,s,c,raw}=await staleQueueV20({unique:true,changedLocal:true});await c.autoSync();let v=c.view();assert.equal(v.phase,'conflict');assert.equal(v.legacyBlocked,true);assert.equal(v.legacyReview.ready,true);assert(v.legacyReview.differences.some(d=>d.queued?.id==='queue-only'));assert.equal(a.revision,3);assert.equal(s.getItem(FAMILY_PENDING_KEY),raw);
+ let r=await c.confirmLegacyRecovery({token:v.legacyReview.token,confirmed:false});assert.equal(r.backup,null);assert.equal(s.getItem(FAMILY_PENDING_KEY),raw);
+ r=await c.confirmLegacyRecovery({token:'stale-token',confirmed:true});assert.equal(r.backup,null);assert.equal(s.getItem(FAMILY_PENDING_KEY),raw);
+ const token=v.legacyReview.token;mutate(s,x=>{x.meals=meal(x,'another-local').meals});r=await c.confirmLegacyRecovery({token,confirmed:true});assert.equal(r.backup,null);assert.equal(s.getItem(FAMILY_PENDING_KEY),raw);assert.notEqual(c.view().legacyReview.token,token);
+ r=await c.confirmLegacyRecovery({token:c.view().legacyReview.token,confirmed:true});assert(r.backup);assert.equal(r.backup.pending,raw);assert.equal(r.backup.proof,'manual-review');assert.equal(s.getItem(FAMILY_PENDING_KEY),null);assert.equal(a.revision,3);assert(JSON.parse(JSON.parse(r.backup.pending).payload).meals.entries.some(e=>e.id==='queue-only'));const saved=[...s.m].find(([k])=>k.startsWith('rezhim-family-legacy-recovery-v19-'));assert(saved);assert.equal(JSON.parse(saved[1]).pending,raw);
+ await c.autoSync();assert.equal(c.view().phase,'synced');assert.equal(a.bundle.sleep.AR.length,46);assert(a.bundle.meals.entries.some(e=>e.id==='another-local'));assert(!a.bundle.meals.entries.some(e=>e.id==='queue-only'));
+});
+test('V20 real current same-record conflict: export all exact snapshots but no manual release or server commit',async()=>{
+ const {a,s,c,raw}=await staleQueueV20({unique:true,latestConflict:true});await c.autoSync();const v=c.view();assert.equal(v.phase,'conflict');assert.equal(v.legacyReview.ready,false);assert.equal(v.legacyReview.diagnostics.code,'fresh-conflict');
+ const downloaded=await c.exportLegacyReview({token:v.legacyReview.token});assert.equal(downloaded.pending,raw);const r=await c.confirmLegacyRecovery({token:v.legacyReview.token,confirmed:true});assert.equal(r.backup,null);assert.equal(s.getItem(FAMILY_PENDING_KEY),raw);assert.equal(a.revision,3);assert.equal(read(s,'sleep').AR.length,46);
+});
+
+test('V20 unique queued archive day can only be exported, manual current-data recovery cannot release its queue',async()=>{
+ const {a,s,c,raw}=await staleQueueV20({uniqueArchive:true});await c.autoSync();const v=c.view();assert.equal(v.phase,'conflict');assert.equal(v.legacyReview.ready,false);assert.equal(v.legacyReview.mergeReady,true);assert.equal(v.legacyReview.diagnostics.code,'queued-sleep-unproved');
+ const downloaded=await c.exportLegacyReview({token:v.legacyReview.token});assert.equal(downloaded.pending,raw);assert.equal(JSON.parse(JSON.parse(downloaded.pending).payload).sleep.AR.length,47);
+ const r=await c.confirmLegacyRecovery({token:v.legacyReview.token,confirmed:true});assert.equal(r.backup,null);assert.equal(s.getItem(FAMILY_PENDING_KEY),raw);assert.equal(a.revision,3);assert.equal(read(s,'sleep').AR.length,46);
+});

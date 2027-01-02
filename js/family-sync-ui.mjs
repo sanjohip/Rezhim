@@ -1,8 +1,8 @@
-import {PERSONAL_KEYS} from './family-bundle.mjs?v=19';
+import {PERSONAL_KEYS} from './family-bundle.mjs?v=20';
 import {hasPersonalWriteLock} from './personal-write-guard.mjs';
-import {productionFamilyAdapterStatus} from './family-firestore-adapter.mjs?v=19';
-import {authOnboardingStatus,createProductionAuthOnboarding} from './family-auth-onboarding.mjs?v=19';
-import {createFamilySyncController,FAMILY_AUTO_KEY,FAMILY_BASE_KEY,localFamilyStatus} from './family-sync-controller.mjs?v=19';
+import {productionFamilyAdapterStatus} from './family-firestore-adapter.mjs?v=20';
+import {authOnboardingStatus,createProductionAuthOnboarding} from './family-auth-onboarding.mjs?v=20';
+import {createFamilySyncController,FAMILY_AUTO_KEY,FAMILY_BASE_KEY,localFamilyStatus} from './family-sync-controller.mjs?v=20';
 import {ANONYMOUS_PROVIDER} from './family-auth-claims.mjs';
 import {parseInvitation,parseAnyInvitation,parseOwnerDeviceInvitation,parseInvitationURL,invitationURL} from './family-invite.mjs';
 const canManage=role=>['owner','owner-device'].includes(role);
@@ -15,6 +15,7 @@ export function familySyncPresentation({view:v=null,local={kind:'local'},online=
  if(!online||v?.phase==='offline')return {label:'Нет связи · записи на устройстве',detail:auto?'После восстановления связи автоматически проверим общие записи.':mode+' Данные сохранены локально.'};
  if(v?.phase==='deferred'&&v.reason?.includes('редактор'))return {label:'Есть общие изменения · закройте редактор',detail:'Сверка продолжится автоматически после закрытия редактора. Черновики защищены.'};
  if(v?.phase==='deferred'||v?.phase==='pending'&&auto)return {label:'Синхронизация…',detail:'Записи сохранены. Автоматически повторим отправку или проверку.'};
+ if(v?.legacyBlocked)return {label:'Нужна сверка · записи сохранены',detail:v.legacyReview?.ready?'В настройках доступно однократное безопасное восстановление прежней отправки.':'Прежняя отправка сохранена. Автоматическая замена данных запрещена.'};
  if(['preview','conflict','pending','pending-other-family'].includes(v?.phase))return {label:'Нужна сверка · записи сохранены',detail:'Откройте совместный дневник и проверьте различия. Данные не заменяются автоматически.'};
  if(v?.phase==='error')return {label:'Синхронизация не подтверждена',detail:'Локальные записи сохраняются. Проверьте семейный доступ.'};
  if(joining||v?.busy||queued)return {label:'Синхронизация…',detail:'Проверяем общие записи. Подтверждение появится после завершения.'};
@@ -185,6 +186,30 @@ export function mountFamilySync(host,{controller=null,status=productionFamilyAda
   }
   if(view.pending){const section=el('div','family-sync-preview');section.append(el('h3','','Ожидающая отправка'));
    if(!view.pending.sameFamily)section.append(el('p','family-sync-warning','Доступ к этой ожидающей отправке не подтверждён. Она сохранена на устройстве, но не будет показана или повторена.'));
+   else if(view.legacyBlocked){
+    const r=view.legacyReview;
+    section.append(el('p','family-sync-note','Обнаружена прежняя отправка. Повторять её вслепую нельзя. Все текущие записи и старая копия сохранены.'));
+    if(r){
+     const rows=r.differences||[],diagnostics={
+      'historical-remote-missing':'Р20-01 · Прежняя общая версия уже обновлена.',
+      'old-merge-unproved':'Р20-02 · Прежнее объединение не подтверждено.',
+      'local-fingerprint-changed':'Р20-03 · После прежней отправки появились новые локальные записи.',
+      'fresh-conflict':'Р20-04 · Текущие записи двух устройств отличаются несовместимо.',
+      'queued-sleep-unproved':'Р20-05 · В прежней копии есть отдельные отметки сна; заменять их нельзя.'
+     },groups={foods:'Продукты',meals:'Приёмы пищи',week:'Меню недели',observations:'Наблюдения',introductions:'Ввод продуктов',schedule:'Распорядок',rotation:'Разнообразие',activities:'Семейные дела',sleep:'Сон и архив'};
+     section.append(el('p','family-sync-note',diagnostics[r.diagnostics?.code]||'Прежняя отправка требует подтверждения.'));section.append(el('p','family-sync-note',r.ready?'Текущие версии можно безопасно объединить. Отличия прежней копии не будут автоматически перенесены в новый дневник: они сохранятся отдельным файлом.':r.mergeReady?'В прежней копии есть отдельные отметки сна. Их нельзя исключать из архива; можно скачать все три копии без изменений.':'Текущие версии тоже содержат конфликт. Синхронизация пока остановлена; можно скачать все три копии, ни одна не заменяется.'));
+     const delta=el('details','family-sync-version');delta.append(el('summary','','Отличия прежней отправки: '+rows.length));
+     for(const d of rows){const row=el('div','family-sync-conflict'),group=String(d.path||'').split('/')[0];row.append(el('strong','',groups[group]||'Запись дневника'),details('Прежняя отправка',d.queued));if(r.mergeReady??r.ready)row.append(details('После пересчёта',d.fresh));else row.append(details('На этом устройстве',d.local),details('На другом устройстве (общая копия)',d.remote));delta.append(row)}section.append(delta);
+     if(r.ready){
+      const recover=button('Сохранить три копии и восстановить синхронизацию',run(async()=>{
+       if(!globalThis.confirm?.('Сохраним прежнюю отправку, текущие локальные записи и общую версию в отдельной резервной копии. Дневник будет объединён только из текущих записей; отличающиеся старые данные останутся в сохранённой копии. Продолжить?'))return;
+       const result=await controller.confirmLegacyRecovery({token:r.token,confirmed:true});
+       if(result.backup){download(result.backup,'семейный-дневник-три-копии.json');await controller.autoSync()}
+      }),'btn primary');section.append(recover);
+     }else section.append(button('Скачать все три копии без изменений',run(async()=>download(await controller.exportLegacyReview({token:r.token}),'семейный-дневник-три-копии.json'))));
+    }else section.append(button('Скачать прежнюю отправку',run(async()=>download(await controller.pendingBackup(),'ожидающая-семейная-копия.json'))));
+   }
+   else if(view.autoEnabled){section.append(el('p','family-sync-note','Проверяем прежнюю отправку автоматически. Исходная копия сохранена; повторять или удалять её вручную не нужно.'),button('Скачать ожидающую копию',run(async()=>download(await controller.pendingBackup(),'ожидающая-семейная-копия.json'))))}
    else {section.append(el('p','family-sync-note','Повтор не создаёт дубликатов, а устаревшие локальные данные не отправляются.'));
     const a=actions(),retry=button('Повторить отправку',run(()=>controller.resumePending({tabsConfirmed:retryConfirmed,backupConfirmed:retryBackup})),'btn primary');retry.disabled=!retryConfirmed||!retryBackup;const check=el('label','family-sync-check'),rc=el('input');rc.type='checkbox';rc.checked=retryConfirmed;rc.addEventListener('change',()=>{retryConfirmed=rc.checked;retry.disabled=!retryConfirmed||!retryBackup});check.append(rc,el('span','','Закрыл остальные вкладки, включая старые версии, и сохранил актуальную резервную копию перед повтором.'));section.append(check);a.append(retry,button('Скачать ожидающую копию',run(async()=>{download(await controller.pendingBackup(),'ожидающая-семейная-копия.json');retryBackup=true})));section.append(a);
     const l=el('label','family-sync-check'),i=el('input');i.type='checkbox';i.checked=discardConfirmed;i.addEventListener('change',()=>{discardConfirmed=i.checked;cancel.disabled=!i.checked||view.busy});l.append(i,el('span','','Сохранил копию и хочу снять ожидающую отправку только с этого устройства.'));const cancel=button('Снять отправку',run(()=>controller.discardPending({confirmed:discardConfirmed,backupConfirmed:discardConfirmed})));cancel.disabled=!discardConfirmed;section.append(l,cancel)}
@@ -206,12 +231,12 @@ export function mountFamilySync(host,{controller=null,status=productionFamilyAda
  render();
  if(typeof window!=='undefined'&&window===globalThis){
   const personalKeys=new Set(Object.values(PERSONAL_KEYS));let timer=null,watch=null,watchController=null,watchEpoch=0,watchLoading=false,watchRetryAt=0,managementAt=0,running=false,queued=false,closed=false;
-  const ready=()=>!closed&&doc.visibilityState!=='hidden'&&navigator.onLine!==false&&controller?.view().autoEnabled&&(['signed-in','synced','offline','deferred','pending'].includes(controller.view().phase)||controller.view().autoPreview);
+  const ready=()=>!closed&&doc.visibilityState!=='hidden'&&navigator.onLine!==false&&controller?.view().autoEnabled&&(['signed-in','synced','offline','deferred','pending'].includes(controller.view().phase)||controller.view().autoPreview||controller.view().autoLegacyReview);
   function disposeWatch(){watchEpoch++;watchLoading=false;watchController=null;if(watch){watch();watch=null}}
   function stop(){if(timer!==null)clearTimeout(timer);timer=null;queued=false;realtimeQueued=false;disposeWatch();renderQuick()}
   function schedule(delay=350){if(!ready())return;queued=true;realtimeQueued=true;renderQuick();if(timer!==null)clearTimeout(timer);timer=setTimeout(flush,delay)}
   async function flush(){timer=null;if(!ready()){queued=false;realtimeQueued=false;renderQuick();return}if(running||controller.view().busy){timer=setTimeout(flush,350);return}if(controller.view().phase==='deferred'&&!autoEditorReady()){queued=false;realtimeQueued=false;renderQuick();return}const c=controller;queued=false;running=true;try{await c.autoSync();if(c===controller&&canManage(c.view().role)&&!c.view().busy&&['synced','signed-in'].includes(c.view().phase)&&Date.now()-managementAt>=60000){managementAt=Date.now();await c.refreshManagement()}}catch{}finally{running=false;if(queued&&ready()&&timer===null)timer=setTimeout(flush,350);if(!queued||!ready()){realtimeQueued=false;renderQuick()}maintainRealtime()}}
-  maintainRealtime=()=>{if(!ready()){if(watchController||timer!==null)stop();return}if(watchController===controller&&(watch||watchLoading))return;if(watchController!==controller)disposeWatch();if(Date.now()<watchRetryAt)return;const c=controller,epoch=++watchEpoch;watchController=c;watchLoading=true;Promise.resolve(c.watchRemote?.(rev=>{if(epoch!==watchEpoch||c!==controller||!ready())return;const v=c.view(),current=v.autoPreview?v.preview?.remoteRevision:v.syncedRevision;if(current===null||current!==rev)schedule()},()=>{if(epoch!==watchEpoch||c!==controller)return;disposeWatch();watchRetryAt=Date.now()+15000;schedule(250)})).then(unsub=>{if(epoch!==watchEpoch||c!==controller||!ready()){unsub?.();return}watchLoading=false;watch=typeof unsub==='function'?unsub:()=>{}},()=>{if(epoch===watchEpoch){disposeWatch();watchRetryAt=Date.now()+15000;schedule(250)}})};
+  maintainRealtime=()=>{if(!ready()){if(watchController||timer!==null)stop();return}if(watchController===controller&&(watch||watchLoading))return;if(watchController!==controller)disposeWatch();if(Date.now()<watchRetryAt)return;const c=controller,epoch=++watchEpoch;watchController=c;watchLoading=true;Promise.resolve(c.watchRemote?.(rev=>{if(epoch!==watchEpoch||c!==controller||!ready())return;const v=c.view(),current=v.autoLegacyReview?v.legacyReview?.remoteRevision:v.autoPreview?v.preview?.remoteRevision:v.syncedRevision;if(current===null||current!==rev)schedule()},()=>{if(epoch!==watchEpoch||c!==controller)return;disposeWatch();watchRetryAt=Date.now()+15000;schedule(250)})).then(unsub=>{if(epoch!==watchEpoch||c!==controller||!ready()){unsub?.();return}watchLoading=false;watch=typeof unsub==='function'?unsub:()=>{}},()=>{if(epoch===watchEpoch){disposeWatch();watchRetryAt=Date.now()+15000;schedule(250)}})};
   const resume=()=>{autoAttachRetryAt=0;maybeAutoAttach();if(!ready())return;watchRetryAt=0;maintainRealtime();schedule(250)};
   setInterval(()=>{maybeAutoAttach();if(ready()){maintainRealtime();schedule(250)}},60000);setInterval(()=>{renderQuick();if(ready()&&controller.view().phase==='deferred'&&autoEditorReady()&&!running&&timer===null)schedule(0)},1000);
   window.addEventListener('offline',()=>{stop();renderQuick()});window.addEventListener('online',resume);window.addEventListener('focus',resume);doc.addEventListener('visibilitychange',()=>{if(doc.visibilityState==='hidden')stop();else resume()});window.addEventListener('pagehide',()=>{closed=true;stop()});window.addEventListener('pageshow',()=>{closed=false;resume()});window.addEventListener('rezhim-personal-saved',()=>schedule());window.addEventListener('storage',e=>{if(personalKeys.has(e.key))schedule()});maintainRealtime();maybeAutoAttach();if(arrivedByInvite)void autoJoinInvitation()

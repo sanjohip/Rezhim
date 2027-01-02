@@ -1,6 +1,6 @@
 import {hasPersonalWriteLock} from './personal-write-guard.mjs';
 // Separate data activation gate. Keep off until administrator confirms the two members and rules.
-import {createProductionFirestoreAdapter,productionFamilyAdapterStatus} from './family-firestore-adapter.mjs?v=19';
+import {createProductionFirestoreAdapter,productionFamilyAdapterStatus} from './family-firestore-adapter.mjs?v=20';
 export const DATA_GATE=Object.freeze({enabled:true,origin:'https://sanjohip.github.io',path:'/Rezhim/',projectId:'rezhim-fb679'});
 const fail=code=>Object.assign(Error(code),{code});
 function matches(g,location){return g?.enabled===true&&location?.origin===g.origin&&(location.pathname===g.path||location.pathname===g.path+'index.html')}

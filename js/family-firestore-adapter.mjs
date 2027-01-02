@@ -1,7 +1,7 @@
 // Firebase modular SDK adapter candidate. No SDK import, initialization, real network,
 // or production connection is performed by this module. Gate stays closed pending
 // authorized project/Auth/Rules verification and emulator/two-account tests.
-import {encodeBundle,decodeBundle,MAX_BUNDLE_BYTES} from './family-bundle.mjs?v=19';
+import {encodeBundle,decodeBundle,MAX_BUNDLE_BYTES} from './family-bundle.mjs?v=20';
 import {ANONYMOUS_PROVIDER,GOOGLE_PROVIDER,verifiedFamilyProvider} from './family-auth-claims.mjs';
 import {INVITE_TTL_MS,formatInvitation,generateInvitationSecret,inviteSecretOk,parseInvitation,parseOwnerDeviceInvitation,formatOwnerDeviceInvitation} from './family-invite.mjs';
 const OWNER_DEVICE_GATE=true; // V15 release candidate: deploy only after approved matching Rules.
